@@ -1,51 +1,93 @@
-#![cfg_attr(target_os = "xous", no_std)]
-#![cfg_attr(target_os = "xous", no_main)]
-extern crate alloc;
-mod app; mod world; mod ui;
-use app::FortApp;
-const SERVER_NAME: &str = "dwarf_fortress";
-const APP_NAME: &str = "Dwarf Fortress";
+#![cfg_attr(target_os = "none", no_std)]
+#![cfg_attr(target_os = "none", no_main)]
+
+//! Fortress sim for Precursor. Map generation, jobs, economy and the save
+//! format live in `fortress-core` (host-tested); this crate is the Xous shell.
+
+mod app;
+
+use num_traits::{FromPrimitive, ToPrimitive};
+use precursor_appkit::{app as kit, keys, pump, rng, store};
+
+/// xous-names server name. Any unique string; NOT the GAM app name.
+const SERVER_NAME: &str = "_Fortress_";
+
+/// Milliseconds of real time per simulation tick while the app is in front.
+const TICK_MS: usize = 2000;
+
 #[derive(Debug, num_derive::FromPrimitive, num_derive::ToPrimitive)]
-pub enum AppOp { Redraw = 0, Rawkeys = 1, FocusChange = 2, Tick = 3, Quit = 255 }
+pub(crate) enum AppOp {
+    Redraw = 0,
+    Rawkeys,
+    FocusChange,
+    Tick,
+    BasisChanged,
+    Quit,
+}
+
 fn main() -> ! {
     log_server::init_wait().unwrap();
     log::set_max_level(log::LevelFilter::Info);
+    log::info!("fortress PID is {}", xous::process::id());
+
     let xns = xous_names::XousNames::new().unwrap();
-    let sid = xns.register_name(SERVER_NAME, None).expect("register name");
-    let gam = gam::Gam::new(&xns).unwrap();
-    let _token = gam.register_ux(gam::UxRegistration {
-        app_name: xous::String::<128>::from_str(APP_NAME), ux_type: gam::UxType::Chat,
-        predictor: None, listener: sid.to_array(), redraw_id: AppOp::Redraw as u32,
-        gotinput_id: None, audioframe_id: None, rawkeys_id: Some(AppOp::Rawkeys as u32),
-        focuschange_id: Some(AppOp::FocusChange as u32),
-    }).expect("register UX");
-    let tt = ticktimer_server::Ticktimer::new().unwrap();
-    tt.set_alarm(sid, 2000, AppOp::Tick as usize, false).ok();
-    let mut app = FortApp::new();
+    let sid = xns.register_name(SERVER_NAME, None).expect("can't register server");
+
+    // GAM app name comes from apps/manifest.json key "fortress".
+    let reg = kit::register(
+        &xns,
+        sid,
+        gam::APP_NAME_FORTRESS,
+        gam::UxType::Framebuffer,
+        kit::Opcodes {
+            redraw: AppOp::Redraw.to_u32().unwrap(),
+            rawkeys: Some(AppOp::Rawkeys.to_u32().unwrap()),
+            focus_change: Some(AppOp::FocusChange.to_u32().unwrap()),
+            got_input: None,
+        },
+    );
+
+    let trng = rng::Trng::new(&xns).expect("TRNG unavailable");
+    let store = store::Store::open("fortress");
+    store::watch_bases(xous::connect(sid).unwrap(), AppOp::BasisChanged.to_usize().unwrap());
+    let pump = pump::Pump::spawn(xous::connect(sid).unwrap(), AppOp::Tick.to_usize().unwrap(), TICK_MS);
+
+    let mut app = app::App::new(reg.screen, store, trng);
+
     loop {
         let msg = xous::receive_message(sid).unwrap();
-        let op: Option<AppOp> = num_traits::FromPrimitive::from_usize(msg.body.id());
-        match op {
-            Some(AppOp::Redraw) => { app.needs_redraw = true; }
-            Some(AppOp::Rawkeys) => {
-                let rawkeys = gam::RawkeysEvent::from_message(&msg);
-                if let Some(c) = rawkeys.char() {
-                    if !app.handle_key(c) { gam.relinquish_focus().unwrap(); xous::wait_thread(core::time::Duration::from_millis(100)); break; }
+        match FromPrimitive::from_usize(msg.body.id()) {
+            Some(AppOp::Redraw) => app.draw(),
+            Some(AppOp::Rawkeys) => xous::msg_scalar_unpack!(msg, k1, k2, k3, k4, {
+                for key in keys::decode_rawkeys([k1, k2, k3, k4]) {
+                    if app.on_key(key) == app::Action::Leave {
+                        kit::leave(app.screen());
+                    }
                 }
-            }
-            Some(AppOp::FocusChange) => { app.needs_redraw = true; }
+                app.draw();
+            }),
+            Some(AppOp::FocusChange) => xous::msg_scalar_unpack!(msg, code, _, _, _, {
+                match kit::focus_state(code) {
+                    gam::FocusState::Foreground => {
+                        app.on_foreground();
+                        pump.run();
+                    }
+                    gam::FocusState::Background => {
+                        // Nothing simulates while another app is in front.
+                        pump.stop();
+                        app.on_background();
+                    }
+                }
+            }),
             Some(AppOp::Tick) => {
-                if !app.paused && app.state == app::AppState::Map {
-                    app.world.step();
-                    app.needs_redraw = true;
-                }
-                tt.set_alarm(sid, 2000, AppOp::Tick as usize, false).ok();
+                app.on_tick();
+                pump::ack(&msg);
             }
-            Some(AppOp::Quit) => { break; }
-            _ => {}
+            Some(AppOp::BasisChanged) => app.reload(),
+            Some(AppOp::Quit) => break,
+            None => log::warn!("unknown opcode {:?}", msg.body.id()),
         }
-        if app.needs_redraw { ui::draw(&gam, &app); app.needs_redraw = false; }
     }
-    xns.unregister_server(sid).unwrap();
-    xous::terminate_process(0)
+    pump.quit();
+    kit::shutdown(&xns, sid)
 }
