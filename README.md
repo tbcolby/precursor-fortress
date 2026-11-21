@@ -1,84 +1,62 @@
-# Dwarf Fortress ASCII
+# precursor-fortress
 
-A Dwarf Fortress-inspired ASCII fortress builder and management sim for the Precursor handheld.
+A small fortress-building management sim for [Precursor](https://precursor.dev), inspired by Dwarf Fortress (it is not DF and borrows nothing from it). Seven dwarves, a hand-built starter fortress, a text map, and an economy you steer by digging, building and assigning jobs.
 
-## Features
+## How it plays
 
-- **ASCII Map**: 42x28 tile grid with 16 tile types rendered as classic DF glyphs
-- **7 Dwarves**: Each with name, job, happiness, hunger, energy, and skills
-- **Resource Management**: Stone, wood, food, ore, metal, and drinks
-- **Mining**: Designate rock/ore tiles for excavation
-- **Building**: Construct furniture (bed, table, chair, door, wall, barrel) from resources
-- **Farming**: Seasonal crop planting and harvesting
-- **Job Assignment**: Assign dwarves to mining, farming, building, hauling, or idle
-- **Smelting & Brewing**: Convert ore to metal, food to drinks
-- **Calendar**: Year/season/day system with seasonal events
-- **Random Events**: Caravans, tantrums, ore discoveries, migrants
-- **Fortress Score**: Composite score from rooms, furniture, wealth, and happiness
-- **Message Log**: Scrollable history of fortress events
+- The map is 40x30 tiles of text. `X` is your cursor, `@` a dwarf, `:` a dig order. Rooms (hall, three bedrooms, workshop, farm, storage) are joined by doors and corridors; a shaft runs down into the rock. The map scrolls to follow the cursor.
+- Mark rock or ore for digging (`m`/Enter), then give dwarves the **Mining** job. Miners walk to the nearest reachable order and dig it: +2 stone per tile, +3 ore from ore veins, and a small chance of ore from plain rock. With no orders there is no stone.
+- **Farming** dwarves work the farm plots and produce food (not in winter); crops are planted each spring and harvested each autumn (+5 food per crop). **Woodcutting** dwarves go up to the surface and fell trees for wood. Skills improve slowly with use.
+- Needs come first, then the job resumes: dwarves eat when hungry and sleep when tired, and keep the job you gave them.
+- Build on bare floor: bed, table, chair, door, barrel (wood), wall (stone), anvil (metal). Smelt 3 ore into 2 metal (`s`), brew 5 food into 8 drinks (`w`). Metal, drinks and furniture count toward the score; the anvil has no other function.
+- Migrants arrive (about one event in ten, every 50 ticks) only if you own more beds than dwarves, up to 12 dwarves. A dwarf with maximum hunger and no food loses health and dies; when the last dwarf dies the fortress falls and you can start a new one.
+- Resources never exceed 99,999; all stats and skills are clamped.
+- One tick is 2 seconds of real time **while the app is in front**. Nothing runs, and no time is made up, while another app has focus.
 
-## Screens
+## Keys
 
-1. **Help** — Controls reference and tile legend (shown on launch)
-2. **Map** — Main fortress view with cursor, dwarves, and resource bar
-3. **Dwarf List** — Browse all dwarves with stats overview
-4. **Dwarf Detail** — Full stats and skills for selected dwarf
-5. **Job Assign** — Change a dwarf's current job
-6. **Build Menu** — Select and place furniture at cursor
-7. **Messages** — Scrollable fortress event log
+| Screen | Keys |
+|---|---|
+| Map | Arrows move the cursor; `m` or Enter mark/unmark dig; `b` build; `d` dwarves; `l` log; `s` smelt; `w` brew; Space pause; `?` or F1 help; Backspace or F4 leave |
+| Dwarves | Up/Down pick, Enter detail, Backspace or F4 back |
+| Dwarf detail | `1` idle, `2` mining, `3` farming, `4` woodcutting; Backspace or F4 back |
+| Build | Up/Down pick, Enter build at the cursor, Backspace or F4 back |
+| Log | Up/Down scroll, Backspace or F4 back |
+| Fortress fallen | Enter new fortress, Backspace or F4 leave |
 
-## Controls
+The menu key (centre of the D-pad) is consumed by Xous and never reaches the app.
 
-### Map View
-- **Arrows**: Move cursor
-- **D**: Dwarf list
-- **B**: Build menu
-- **M**: Mine at cursor
-- **L**: Message log
-- **S**: Smelt ore to metal
-- **W**: Brew food to drinks
-- **Space**: Pause/resume simulation
-- **?**: Help screen
-- **Menu**: Quit
+## Storage
 
-### Dwarf Views
-- **Up/Down**: Browse dwarves
-- **Enter**: View detail
-- **J**: Assign job
-- **1-5**: Select job type
+PDDB dictionary `fortress`, key `fortress`: one versioned JSON blob (under 20 KB, tested: map glyphs, dig orders, dwarves, resources, calendar, log, RNG state). It is saved when the app leaves or goes to the background, every 600 ticks (20 minutes) of play, and when the fortress falls; only if something changed. Data that can't be read or is from a newer version is never overwritten (the game then runs unsaved), and a basis change doesn't replace a game with unsaved progress. Maps are validated on load, so a damaged save is rejected rather than trusted.
 
-## Tile Legend
+## Limitations
 
-| Glyph | Tile | Glyph | Tile |
-|-------|------|-------|------|
-| `@` | Dwarf | `#` | Wall |
-| `.` | Floor | `+` | Door |
-| `B` | Bed | `T` | Table |
-| `h` | Chair | `A` | Anvil |
-| `o` | Barrel | `~` | Farm |
-| `"` | Crop | `Y` | Tree |
-| `^` | Rock | `*` | Ore |
-| `=` | Water | `<` | Stairs |
-| `X` | Cursor | | |
+- Dwarves don't haul, build or fight; jobs are Idle, Mining, Farming and Woodcutting. There is no z-level, water flow, or combat.
+- Furniture has no effect on happiness yet beyond score.
+- Monospace map cells are assumed 8 px wide for the 40-column view; layout hasn't been checked on a device. Renode capture not yet run: `capture.py` is written but not executed; verification so far is the hosted build, clippy, lint and host tests.
+- Earlier versions had no persistence, so there is nothing to migrate.
 
-## Architecture
+## Building
 
-```
-src/
-├── main.rs    — Xous event loop with 2-second tick timer
-├── world.rs   — Map generation, dwarf AI, resources, events, calendar
-├── app.rs     — State machine (7 states) and input handling
-└── ui.rs      — Rendering: map, dwarf list/detail, build menu, log
+Builds inside a [xous-core](https://github.com/betrusted-io/xous-core) tree. With [xous-dev-toolkit](https://github.com/tbcolby/xous-dev-toolkit):
+
+```bash
+bin/integrate --xous-root ~/xous-core --grade ~/Dev/precursor/precursor-fortress
 ```
 
-## Development
+Host tests alone: `cd core && cargo test`.
 
-Built for the [Precursor](https://github.com/nicholasgasior/xous-dev-toolkit) hardware platform running Xous OS.
+## Layout
+
+```
+core/src/tile.rs      tiles, glyphs, walkability
+core/src/world.rs     map generation, dwarf AI, economy, calendar, save format
+core/tests/sim.rs     connectivity, long-run bounds, economy, save/restore tests
+src/main.rs, app.rs   GAM registration, key mapping, drawing, saving
+capture.py            Renode capture sequence (not yet run)
+```
 
 ## Author
 
-Tyler Colby
-
-## License
-
-Apache License 2.0
+Tyler Colby, [Colby's Data Movers, LLC](https://colbysdatamovers.com). Licensed under the Apache License, Version 2.0 (see [LICENSE](LICENSE)).

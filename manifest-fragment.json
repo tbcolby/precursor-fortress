@@ -1,0 +1,14 @@
+{
+    "fortress": {
+        "context_name": "Fortress",
+        "menu_name": {
+            "appmenu.fortress": {
+                "en": "Fortress",
+                "en-tts": "Fortress",
+                "fr": "Fortress",
+                "ja": "Fortress",
+                "zh": "Fortress"
+            }
+        }
+    }
+}
