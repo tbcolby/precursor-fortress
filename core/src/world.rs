@@ -649,7 +649,11 @@ impl World {
                 d.known_for = known_for.to_string();
             }
         }
-        self.add_message(&text);
+        // The news has one line for it, the chronicle all of them.
+        self.add_message(&match text.split_once(". ") {
+            Some((first, _)) => format!("{first}."),
+            None => text.clone(),
+        });
         self.write_down(text.clone());
         Some(text)
     }
