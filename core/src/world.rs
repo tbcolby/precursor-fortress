@@ -7,6 +7,7 @@
 //! seeded from the hardware TRNG by the shell and stored in the save, so
 //! tests and replays are deterministic.
 
+use crate::tale::{self, Pending, TALES};
 use crate::tile::Tile;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -48,7 +49,31 @@ pub const GOALS: [Goal; 10] = [
 ];
 
 pub const NAMES: [&str; 12] =
-    ["Urist", "Bomrek", "Etur", "Kadol", "Aban", "Doren", "Litast", "Mosus", "Zasit", "Ingiz", "Olin", "Thob"];
+    ["Odda", "Brum", "Tilde", "Karv", "Wenna", "Orsk", "Pell", "Runa", "Gorm", "Hesk", "Marl", "Ysolde"];
+
+pub(crate) fn name_of(i: u8) -> &'static str { NAMES[i as usize % NAMES.len()] }
+
+/// A fortress that is no more.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Legend {
+    pub name: String,
+    /// Whole years it stood.
+    pub years: u32,
+    pub score: u32,
+}
+
+/// Lines the chronicle keeps.
+pub const MAX_CHAPTERS: usize = 60;
+/// Longest line it takes from a save.
+const CHAPTER_LEN: usize = 240;
+
+/// One line of the fortress's history.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Chapter {
+    pub year: u16,
+    pub season: Season,
+    pub text: String,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Job {
@@ -113,10 +138,18 @@ pub struct Dwarf {
     pub skill_cutting: u8,
     #[serde(default)]
     pub progress: Progress,
+    // What they have done. Missing in saves from before 0.2.
+    #[serde(default)]
+    pub dug: u16,
+    #[serde(default)]
+    pub felled: u16,
+    /// What people say about them.
+    #[serde(default)]
+    pub known_for: String,
 }
 
 impl Dwarf {
-    pub fn name(&self) -> &'static str { NAMES[self.name as usize % NAMES.len()] }
+    pub fn name(&self) -> &'static str { name_of(self.name) }
 
     pub fn doing(&self) -> &'static str {
         match self.activity {
@@ -134,6 +167,23 @@ impl Dwarf {
                 (Job::Woodcutting, Progress::Walking) => "Walking to the trees",
                 (Job::Woodcutting, Progress::Waiting) => "Looking for trees",
             },
+        }
+    }
+
+    /// What there is to tell about them, for the page about them and for their grave.
+    pub fn story(&self) -> String {
+        let mut parts = Vec::new();
+        if self.dug > 0 {
+            parts.push(format!("dug {} tile{}", self.dug, if self.dug == 1 { "" } else { "s" }));
+        }
+        if self.felled > 0 {
+            parts.push(format!("felled {} tree{}", self.felled, if self.felled == 1 { "" } else { "s" }));
+        }
+        match (parts.is_empty(), self.known_for.is_empty()) {
+            (true, true) => String::new(),
+            (false, true) => format!("Has {}.", parts.join(" and ")),
+            (true, false) => format!("Known for {}.", self.known_for),
+            (false, false) => format!("Has {}. Known for {}.", parts.join(" and "), self.known_for),
         }
     }
 
@@ -286,6 +336,19 @@ pub struct Saved {
     pub dug: u32,
     #[serde(default)]
     pub best: u32,
+    // The story. Missing in saves from before 0.2.
+    #[serde(default)]
+    pub title: u16,
+    #[serde(default)]
+    pub chapters: Vec<Chapter>,
+    #[serde(default)]
+    pub tale: Option<Pending>,
+    #[serde(default)]
+    pub told: u16,
+    #[serde(default)]
+    pub quiet_days: u8,
+    #[serde(default)]
+    pub cat: Option<(u8, u8)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -306,7 +369,21 @@ pub struct World {
     dug: u32,
     /// Highest score this fortress, or an earlier one on this device, has had.
     pub best: u32,
+    /// Picks the fortress's name.
+    title: u16,
+    chapters: VecDeque<Chapter>,
+    /// A story waiting for an answer.
+    tale: Option<Pending>,
+    /// Stories told so far, one bit each.
+    told: u16,
+    /// Days until the next one.
+    quiet_days: u8,
+    /// Where the cat is, if there is one.
+    pub cat: Option<(u8, u8)>,
 }
+
+/// The first story comes on this day.
+const FIRST_TALE: u8 = 4;
 
 fn idx(x: usize, y: usize) -> usize { y * MAP_W + x }
 
@@ -329,6 +406,12 @@ impl World {
             goals_met: 0,
             dug: 0,
             best: 0,
+            title: (s ^ s >> 16) as u16,
+            chapters: VecDeque::new(),
+            tale: None,
+            told: 0,
+            quiet_days: FIRST_TALE,
+            cat: None,
         };
         for _ in 0..8 {
             w.rand();
@@ -336,6 +419,7 @@ impl World {
         w.generate_map();
         w.spawn_dwarves();
         w.add_message("The fortress is founded!");
+        w.write_down(format!("Seven dwarves came to the hill and called it {}.", w.name()));
         w
     }
 
@@ -352,7 +436,7 @@ impl World {
 
     /// Uniform-enough value in `0..n` (multiply-shift; the bias is below 2^-32 per
     /// outcome, irrelevant for a game).
-    fn below(&mut self, n: u32) -> u32 { ((self.rand() as u64 * n as u64) >> 32) as u32 }
+    pub(crate) fn below(&mut self, n: u32) -> u32 { ((self.rand() as u64 * n as u64) >> 32) as u32 }
 
     // ---- map access ----
 
@@ -497,6 +581,9 @@ impl World {
             skill_farming: 1 + self.below(6) as u8,
             skill_cutting: 1 + self.below(6) as u8,
             progress: job.first_progress(),
+            dug: 0,
+            felled: 0,
+            known_for: String::new(),
         }
     }
 
@@ -512,6 +599,114 @@ impl World {
     pub fn messages(&self) -> &VecDeque<String> { &self.messages }
 
     pub fn is_over(&self) -> bool { self.dwarves.is_empty() }
+
+    // ---- the story ----
+
+    /// What the fortress is called.
+    pub fn name(&self) -> String {
+        const FIRST: [&str; 16] = [
+            "Copper", "Ash", "Lantern", "Old", "Raven", "Salt", "Winter", "Bramble", "Iron", "Hollow", "Moss", "Thunder", "Candle", "Otter",
+            "Slate", "Honey",
+        ];
+        const LAST: [&str; 16] = [
+            "gate", "deep", "hearth", "stair", "hold", "delve", "hall", "door", "forge", "rest", "mouth", "well", "cairn", "vault", "burrow",
+            "hill",
+        ];
+        format!("{}{}", FIRST[self.title as usize % 16], LAST[self.title as usize / 16 % 16])
+    }
+
+    /// What is left when it is over.
+    pub fn legend(&self) -> Legend {
+        Legend { name: self.name(), years: (self.year as u32).saturating_sub(1), score: self.fortress_score() }
+    }
+
+    /// Put something in the chronicle, for ever.
+    fn write_down(&mut self, text: String) {
+        self.chapters.push_back(Chapter { year: self.year, season: self.season, text });
+        if self.chapters.len() > MAX_CHAPTERS {
+            // The founding stays.
+            self.chapters.remove(1);
+        }
+    }
+
+    pub fn chapters(&self) -> &VecDeque<Chapter> { &self.chapters }
+
+    /// The story waiting for an answer, with its dwarves.
+    pub fn tale(&self) -> Option<(&'static tale::Tale, &'static str, &'static str)> {
+        let p = self.tale?;
+        Some((&TALES[p.id as usize % tale::COUNT], name_of(p.who), name_of(p.other)))
+    }
+
+    /// Whether the stores can pay for answer 0 or 1.
+    pub fn can_answer(&self, choice: usize) -> bool { self.tale.is_some_and(|p| tale::affordable(self, p.id, choice)) }
+
+    /// Answer it with 0 or 1. Returns what came of it.
+    pub fn answer(&mut self, choice: usize) -> Option<String> {
+        let p = self.tale.take()?;
+        let (text, known_for) = tale::answer(self, p, choice);
+        if !known_for.is_empty() {
+            for d in self.dwarves.iter_mut().filter(|d| d.name == p.who) {
+                d.known_for = known_for.to_string();
+            }
+        }
+        self.add_message(&text);
+        self.write_down(text.clone());
+        Some(text)
+    }
+
+    fn maybe_tale(&mut self) {
+        self.quiet_days = self.quiet_days.saturating_sub(1);
+        if self.quiet_days > 0 || self.dwarves.len() < 2 {
+            return;
+        }
+        if self.tale.is_some() {
+            // Nobody answered. The second choice is what happens by itself.
+            self.answer(1);
+        }
+        const ALL: u16 = (1 << tale::COUNT) - 1;
+        if self.told & ALL == ALL {
+            self.told = 0;
+        }
+        let open: Vec<u8> = (0..tale::COUNT as u8).filter(|i| self.told >> i & 1 == 0 && !(*i == 3 && self.cat.is_some())).collect();
+        self.quiet_days = 12 + self.below(12) as u8;
+        if open.is_empty() {
+            return;
+        }
+        let id = open[self.below(open.len() as u32) as usize];
+        self.told |= 1 << id;
+        let n = self.dwarves.len() as u32;
+        let a = self.below(n);
+        let b = (a + 1 + self.below(n - 1)) % n;
+        self.tale = Some(Pending { id, who: self.dwarves[a as usize].name, other: self.dwarves[b as usize].name });
+    }
+
+    /// Something from the past worth cutting in stone.
+    pub(crate) fn carving_subject(&self) -> String {
+        let cat = self.cat.is_some();
+        match self.chapters.iter().rev().find(|c| c.text.starts_with("A star") || c.text.contains("knocked") || c.text.contains("feast")) {
+            Some(c) if c.text.starts_with("A star") => "the night the star fell".into(),
+            Some(c) if c.text.contains("knocked") => "a hand knocking on a wall".into(),
+            Some(_) => "everybody at one table".into(),
+            None if cat => "a cat, asleep".into(),
+            None => "seven dwarves looking up at a hill".into(),
+        }
+    }
+
+    pub(crate) fn adopt_cat(&mut self, who: u8) {
+        self.cat = self.dwarves.iter().find(|d| d.name == who).map(|d| (d.x, d.y));
+    }
+
+    /// The cat goes where it likes, mostly nowhere.
+    fn move_cat(&mut self) {
+        let Some((x, y)) = self.cat else { return };
+        if self.below(3) > 0 {
+            return;
+        }
+        let (nx, ny) = [(x + 1, y), (x.wrapping_sub(1), y), (x, y + 1), (x, y.wrapping_sub(1))][self.below(4) as usize];
+        if self.get(nx as usize, ny as usize).walkable() {
+            self.cat = Some((nx, ny));
+        }
+    }
 
     // ---- pathing ----
 
@@ -588,12 +783,16 @@ impl World {
         for i in 0..self.dwarves.len() {
             self.tick_dwarf(i);
         }
+        if self.tick % 3 == 0 {
+            self.move_cat();
+        }
         // Remove the dead.
         let mut k = 0;
         while k < self.dwarves.len() {
             if self.dwarves[k].health == 0 {
                 let d = self.dwarves.remove(k);
                 self.add_message(&format!("{} has starved.", d.name()));
+                self.write_down(format!("{} starved. {}", d.name(), d.story()).trim_end().to_string());
             } else {
                 k += 1;
             }
@@ -603,6 +802,7 @@ impl World {
         }
         if self.is_over() {
             self.add_message("The last dwarf is dead. The fortress has fallen.");
+            self.write_down(format!("{} stands empty.", self.name()));
             return;
         }
         if self.tick % 20 == 0 {
@@ -615,6 +815,21 @@ impl World {
             self.random_event();
         }
         if self.goal().is_some() && self.goal_reached() {
+            const DEEDS: [&str; 10] = [
+                "The first pickaxe was lifted.",
+                "The first tunnel was dug.",
+                "There were eight beds, and nobody slept on the floor.",
+                "The first metal ran from the forge.",
+                "An eighth dwarf came to stay.",
+                "The first winter was behind them.",
+                "For once, everybody was happy at the same time.",
+                "People in the valley began to talk of the place.",
+                "The hill was full: twelve dwarves.",
+                "Its name was known as far as the sea.",
+            ];
+            if let Some(d) = DEEDS.get(self.goals_met as usize) {
+                self.write_down(d.to_string());
+            }
             self.goals_met += 1;
             for d in &mut self.dwarves {
                 d.happiness = d.happiness.saturating_add(10).min(STAT_MAX);
@@ -649,6 +864,7 @@ impl World {
 
     fn advance_day(&mut self) {
         self.day += 1;
+        self.maybe_tale();
         if self.day <= DAYS_PER_SEASON {
             return;
         }
@@ -735,6 +951,9 @@ impl World {
         }
         if d.energy == 0 {
             v -= 10;
+        }
+        if self.cat.is_some() {
+            v += 5;
         }
         v.clamp(0, STAT_MAX as i32) as u8
     }
@@ -874,6 +1093,7 @@ impl World {
         }
         self.set(tx, ty, Tile::Floor);
         self.dug = self.dug.saturating_add(1);
+        self.dwarves[i].dug = self.dwarves[i].dug.saturating_add(1);
         gain(&mut self.resources.stone, 2);
         if t == Tile::Ore {
             gain(&mut self.resources.ore, 3);
@@ -912,6 +1132,7 @@ impl World {
         let (x, y) = (self.dwarves[i].x as usize, self.dwarves[i].y as usize);
         if let Some((tx, ty)) = self.next_to(x, y, |w, nx, ny| w.get(nx, ny) == Tile::Tree) {
             self.set(tx, ty, Tile::Grass);
+            self.dwarves[i].felled = self.dwarves[i].felled.saturating_add(1);
             let skill = self.dwarves[i].skill_cutting;
             gain(&mut self.resources.wood, 3 + skill as u32 / 5);
             if self.below(10) == 0 {
@@ -963,6 +1184,7 @@ impl World {
             let n = d.name();
             self.dwarves.push(d);
             self.add_message(&format!("{n} has joined the fortress."));
+            self.write_down(format!("{n} came up the hill and stayed."));
         }
     }
 
@@ -1086,6 +1308,12 @@ impl World {
             goals_met: self.goals_met,
             dug: self.dug,
             best: self.best,
+            title: self.title,
+            chapters: self.chapters.iter().cloned().collect(),
+            tale: self.tale,
+            told: self.told,
+            quiet_days: self.quiet_days,
+            cat: self.cat,
         }
     }
 
@@ -1131,6 +1359,12 @@ impl World {
                 return Err(bad);
             }
         }
+        let cat = s.cat.filter(|c| (c.0 as usize) < MAP_W && (c.1 as usize) < MAP_H && map[idx(c.0 as usize, c.1 as usize)].walkable());
+        let mut chapters: VecDeque<Chapter> = s.chapters.iter().rev().take(MAX_CHAPTERS).rev().cloned().collect();
+        chapters.retain(|c| c.text.len() <= CHAPTER_LEN);
+        if chapters.is_empty() {
+            chapters.push_back(Chapter { year: s.year, season: s.season, text: "Nobody had time to write before. This is where the book begins.".into() });
+        }
         Ok(World {
             map,
             marks,
@@ -1146,6 +1380,13 @@ impl World {
             goals_met: s.goals_met.min(GOALS.len() as u8),
             dug: s.dug,
             best: s.best,
+            title: s.title,
+            chapters,
+            // The rest of the story is not worth losing a fortress over: what makes no sense is left out.
+            tale: s.tale.filter(|p| (p.id as usize) < tale::COUNT),
+            told: s.told,
+            quiet_days: if s.quiet_days == 0 { FIRST_TALE } else { s.quiet_days },
+            cat,
         })
     }
 }

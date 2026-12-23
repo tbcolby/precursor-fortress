@@ -2,6 +2,7 @@
 //! solid (walls black, rock in strata) and dug space is left white, so tunnels read as tunnels.
 //! Everything else is a 7x9 picture in the shape of its map letter.
 
+use crate::world::Season;
 use crate::{Tile, World, MAP_H, MAP_W};
 
 /// `(x0, y0, x1, y1)` inclusive, relative to the map's top-left corner.
@@ -14,6 +15,7 @@ pub const CELL_H: i32 = 11;
 type Picture = [&'static str; 9];
 
 const DWARF: Picture = ["..###..", ".#####.", ".#.#.#.", ".#####.", "#######", ".#####.", ".##.##.", ".##.##.", "......."];
+const CAT: Picture = [".......", ".......", "#.#....", "###...#", "###...#", ".#####.", "..####.", "..#..#.", "......."];
 const MARK: Picture = [".......", "#.....#", ".#...#.", "..#.#..", "...#...", "..#.#..", ".#...#.", "#.....#", "......."];
 
 fn picture(t: Tile) -> Option<Picture> {
@@ -50,6 +52,22 @@ fn put(out: &mut Vec<Rect>, p: &Picture, x: i32, y: i32) {
     }
 }
 
+/// What grows on the surface: flowers in spring, leaves on the ground in autumn, snow in winter.
+/// `n` is 0 to 11 and tells one tile from the next; `y` is the ground.
+fn grass(out: &mut Vec<Rect>, season: Season, n: usize, x: i32, y: i32) {
+    let blades = [(x + 2, y - 1, x + 2, y), (x + 4, y - 2, x + 4, y)];
+    match (season, n) {
+        (Season::Spring, 3) => out.extend([(x + 2, y - 5, x + 4, y - 3), (x + 3, y - 2, x + 3, y)]),
+        (Season::Autumn, 1 | 5 | 9) => out.extend([(x + 1, y, x + 2, y), (x + 4, y - 1, x + 5, y - 1)]),
+        (Season::Winter, 0 | 5) => out.push((x + 1, y - 3, x + 1, y - 3)),
+        (Season::Winter, 2 | 7) => out.push((x + 4, y - 6, x + 4, y - 6)),
+        (Season::Winter, 3 | 10) => out.push((x, y, x + 6, y)),
+        (Season::Winter, _) => {}
+        (_, 0 | 4 | 8) => out.extend(blades),
+        _ => {}
+    }
+}
+
 /// Dark rectangles for the `cols` x `rows` window of the map starting at `origin`, in `cw` x `ch` cells.
 pub fn map_rects(w: &World, origin: (usize, usize), cols: usize, rows: usize, cw: i32, ch: i32) -> Vec<Rect> {
     let mut out = Vec::new();
@@ -80,13 +98,14 @@ pub fn map_rects(w: &World, origin: (usize, usize), cols: usize, rows: usize, cw
             }
             if w.dwarf_at(mx, my).is_some() {
                 put(&mut out, &DWARF, x + dx, y + dy);
+            } else if w.cat == Some((mx as u8, my as u8)) {
+                put(&mut out, &CAT, x + dx, y + dy);
             } else if w.is_marked(mx, my) {
                 put(&mut out, &MARK, x + dx, y + dy);
             } else if let Some(p) = picture(t) {
                 put(&mut out, &p, x + dx, y + dy);
-            } else if t == Tile::Grass && (mx * 7 + my * 5) % 4 == 0 {
-                out.push((x + dx + 2, y + ch - 4, x + dx + 2, y + ch - 3));
-                out.push((x + dx + 4, y + ch - 5, x + dx + 4, y + ch - 3));
+            } else if t == Tile::Grass {
+                grass(&mut out, w.season, (mx * 7 + my * 5) % 12, x + dx, y + ch - 3);
             }
             c += 1;
         }
@@ -100,7 +119,7 @@ mod tests {
 
     #[test]
     fn pictures_are_seven_wide_distinct_and_cover_every_tile_that_is_not_plain() {
-        let mut seen = vec![DWARF, MARK];
+        let mut seen = vec![DWARF, MARK, CAT];
         for t in Tile::ALL {
             match picture(t) {
                 Some(p) => {

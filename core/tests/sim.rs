@@ -695,3 +695,127 @@ fn an_untouched_fortress_lasts_its_first_year() {
         assert_eq!(w.dwarves.len(), 7, "seed {seed}, food {}", w.resources.food);
     }
 }
+
+/// Run with full stores until a story comes up.
+fn until_tale(w: &mut World) {
+    for _ in 0..2_000 {
+        if w.tale().is_some() {
+            return;
+        }
+        w.resources.food = w.resources.food.max(500);
+        w.step();
+    }
+    panic!("no story in 200 days");
+}
+
+#[test]
+fn every_story_comes_once_and_both_answers_work() {
+    for choice in 0..2 {
+        let mut w = World::new(5 + choice as u32);
+        let mut titles = std::collections::HashSet::new();
+        for _ in 0..12 {
+            until_tale(&mut w);
+            let (t, a, b) = w.tale().unwrap();
+            assert!(titles.insert(t.title), "{} came twice", t.title);
+            assert_ne!(a, b);
+            w.resources.stone = 50;
+            w.resources.drinks = 50;
+            assert!(w.can_answer(0) && w.can_answer(1));
+            let n = w.chapters().len();
+            let said = w.answer(choice).unwrap();
+            assert!(said.ends_with('.') && !said.contains('{') && said.len() <= 240, "{said}");
+            assert_eq!(w.chapters().back().unwrap().text, said);
+            assert!(w.chapters().len() > n || n == 60);
+            assert!(w.tale().is_none() && w.answer(choice).is_none());
+            check_invariants(&w);
+        }
+        assert_eq!(w.cat.is_some(), choice == 0, "the cat stays if it may");
+        let back = World::from_saved(&w.to_saved()).unwrap();
+        assert_eq!(back, w);
+    }
+}
+
+#[test]
+fn a_story_nobody_answers_ends_by_itself() {
+    let mut w = World::new(77);
+    until_tale(&mut w);
+    assert_eq!(w.chapters().len(), 1);
+    let first = w.tale().unwrap().0.title;
+    for _ in 0..300 {
+        w.resources.food = 500;
+        w.step();
+    }
+    assert_ne!(w.tale().map(|t| t.0.title), Some(first));
+    assert!(w.chapters().len() >= 2);
+}
+
+#[test]
+fn an_answer_you_cannot_pay_for_costs_nothing() {
+    let mut w = World::new(3);
+    for _ in 0..12 {
+        until_tale(&mut w);
+        let before = Resources { stone: 0, wood: 0, food: 0, ore: 0, metal: 0, drinks: 0 };
+        w.resources = before;
+        w.answer(0);
+        let r = w.resources;
+        assert!([r.stone, r.wood, r.food, r.ore, r.metal, r.drinks].iter().all(|v| *v < 100), "{r:?}");
+        for d in w.dwarves.iter_mut() {
+            (d.hunger, d.health) = (0, 100);
+        }
+    }
+}
+
+#[test]
+fn the_dead_are_remembered_with_what_they_did() {
+    let mut w = World::new(9);
+    w.set_job(0, Job::Mining);
+    w.designate_mine(21, 20);
+    for _ in 0..200 {
+        w.step();
+    }
+    assert_eq!(w.dwarves[0].story(), "Has dug 1 tile.");
+    w.dwarves[0].known_for = "knocking back".into();
+    w.dwarves[0].health = 0;
+    let name = w.dwarves[0].name();
+    w.step();
+    let last = w.chapters().back().unwrap();
+    assert_eq!(last.text, format!("{name} starved. Has dug 1 tile. Known for knocking back."));
+}
+
+#[test]
+fn a_fortress_from_before_the_stories_still_opens() {
+    let mut w = World::new(4);
+    for _ in 0..700 {
+        w.step();
+    }
+    let mut v = serde_json::to_value(w.to_saved()).unwrap();
+    for k in ["title", "chapters", "tale", "told", "quiet_days", "cat"] {
+        v.as_object_mut().unwrap().remove(k);
+    }
+    for d in v["dwarves"].as_array_mut().unwrap() {
+        for k in ["dug", "felled", "known_for"] {
+            d.as_object_mut().unwrap().remove(k);
+        }
+    }
+    let mut old = World::from_saved(&serde_json::from_value::<Saved>(v.clone()).unwrap()).unwrap();
+    assert_eq!((old.tick, old.name(), old.chapters().len()), (w.tick, "Coppergate".into(), 1));
+    until_tale(&mut old);
+    // Nonsense in the story is left out, and the fortress still opens.
+    v["cat"] = serde_json::json!([200, 200]);
+    v["tale"] = serde_json::json!({"id": 99, "who": 1, "other": 250});
+    v["chapters"] = serde_json::json!([{"year": 1, "season": "Spring", "text": "x".repeat(5000)}]);
+    let odd = World::from_saved(&serde_json::from_value::<Saved>(v).unwrap()).unwrap();
+    assert!(odd.cat.is_none() && odd.tale().is_none() && odd.chapters().len() == 1);
+}
+
+#[test]
+fn the_chronicle_keeps_the_founding() {
+    let mut w = World::new(8);
+    for _ in 0..90 {
+        until_tale(&mut w);
+        w.answer(1);
+    }
+    assert_eq!(w.chapters().len(), 60);
+    assert!(w.chapters()[0].text.contains(&w.name()));
+    assert!(serde_json::to_string(&w.to_saved()).unwrap().len() < 24_000);
+}

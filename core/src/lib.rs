@@ -1,6 +1,7 @@
 //! Pure logic for the fortress sim. No Xous dependencies.
 
 pub mod draw;
+pub mod tale;
 pub mod tile;
 pub mod world;
 

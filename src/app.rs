@@ -1,7 +1,8 @@
 //! Input, saving and drawing for the fortress sim. All rules live in
 //! `fortress-core`.
 
-use fortress_core::world::Saved;
+use fortress_core::tale::{Tale, QUIRKS};
+use fortress_core::world::{Legend, Saved};
 use fortress_core::draw::{map_rects, CELL_H, CELL_W};
 use fortress_core::{build_cost, scroll_origin, Designation, Job, Tile, World, GOALS, MAP_H, MAP_W, MAX_DWARVES};
 use gam::menu::{PixelColor, Point};
@@ -13,6 +14,9 @@ use precursor_appkit::screen::Screen;
 use precursor_appkit::store::Store;
 
 const STATE_KEY: &str = "fortress";
+/// The fortresses that fell or were abandoned.
+const LEGENDS_KEY: &str = "legends";
+const MAX_LEGENDS: usize = 20;
 /// Also save every this many ticks while playing (20 minutes at 2 s per tick).
 const AUTOSAVE_TICKS: u32 = 600;
 
@@ -37,7 +41,11 @@ enum Page {
     Dwarves,
     Detail,
     Build,
+    /// The chronicle.
     Log,
+    /// Every message, the way the map shows them.
+    News,
+    Tale,
     Help,
 }
 
@@ -65,6 +73,17 @@ pub struct App {
     last_save_tick: u32,
     /// Stored data couldn't be used; never overwrite it.
     read_only: bool,
+    /// Newest last. `None` if the stored ones couldn't be read, and then none are written.
+    legends: Option<Vec<Legend>>,
+    /// This fortress is already among them.
+    in_legends: bool,
+    /// The answer highlighted on a story, and what came of the one just given.
+    choice: usize,
+    /// The chronicle goes back further than the page shows.
+    more_above: bool,
+    /// The stores can't pay for the answer just tried.
+    short: bool,
+    came_of_it: Option<(&'static Tale, String)>,
 }
 
 fn fresh_seed(trng: &mut Trng) -> u32 {
@@ -96,6 +115,12 @@ impl App {
             dirty: false,
             last_save_tick: 0,
             read_only: false,
+            legends: None,
+            in_legends: false,
+            choice: 0,
+            more_above: false,
+            short: false,
+            came_of_it: None,
         };
         app.reload();
         app
@@ -110,10 +135,18 @@ impl App {
             return;
         }
         self.read_only = false;
+        self.legends = match self.store.load::<Vec<Legend>>(LEGENDS_KEY) {
+            Ok(l) => Some(l.unwrap_or_default()),
+            Err(e) => {
+                log::warn!("fortress: legends unusable: {:?}", e.kind());
+                None
+            }
+        };
         match self.store.load::<Saved>(STATE_KEY) {
             Ok(Some(s)) => match World::from_saved(&s) {
                 Ok(w) => {
                     self.last_save_tick = w.tick;
+                    self.in_legends = w.is_over();
                     self.world = w;
                     self.page = Page::Map;
                     self.dwarf = 0;
@@ -151,9 +184,24 @@ impl App {
         }
     }
 
+    /// The fortress is over, one way or another.
+    fn remember_it(&mut self) {
+        if std::mem::replace(&mut self.in_legends, true) || self.world.tick == 0 {
+            return;
+        }
+        let l = self.world.legend();
+        let Some(all) = self.legends.as_mut() else { return };
+        all.push(l);
+        let extra = all.len().saturating_sub(MAX_LEGENDS);
+        all.drain(..extra);
+        if let Err(e) = self.store.save(LEGENDS_KEY, all) {
+            log::error!("fortress: legends not saved: {:?}", e.kind());
+        }
+    }
+
     pub fn on_tick(&mut self) {
         // Reading the help or an unstarted game costs no time.
-        if self.paused || self.world.is_over() || self.page == Page::Help {
+        if self.paused || self.world.is_over() || matches!(self.page, Page::Help | Page::Tale) {
             return;
         }
         self.status_beats = self.status_beats.saturating_add(1);
@@ -162,12 +210,19 @@ impl App {
         }
         for _ in 0..SPEEDS[self.speed] {
             self.world.step();
+            if self.world.tale().is_some() && self.page == Page::Map {
+                // Something is happening, and it waits for you.
+                self.choice = 0;
+                self.page = Page::Tale;
+                break;
+            }
         }
         self.dirty = true;
         if self.world.tick.saturating_sub(self.last_save_tick) >= AUTOSAVE_TICKS {
             self.save_if_dirty();
         }
         if self.world.is_over() {
+            self.remember_it();
             self.save_if_dirty();
             self.page = Page::Map;
         }
@@ -192,6 +247,16 @@ impl App {
         self.status_beats = 0;
         let asked = std::mem::take(&mut self.restart_asked);
         if self.world.is_over() {
+            // Its book can still be read.
+            if matches!(self.page, Page::Log | Page::News) {
+                self.key_log(key);
+                return Action::Stay;
+            }
+            if matches!(key, Key::Char('l' | 'L')) {
+                self.log_scroll = 0;
+                self.page = Page::Log;
+                return Action::Stay;
+            }
             return self.key_fallen(key);
         }
         match self.page {
@@ -199,7 +264,8 @@ impl App {
             Page::Dwarves => self.key_dwarves(key),
             Page::Detail => self.key_detail(key),
             Page::Build => self.key_build(key),
-            Page::Log => self.key_log(key),
+            Page::Log | Page::News => self.key_log(key),
+            Page::Tale => self.key_tale(key),
             Page::Help => {
                 if key.is_back() || matches!(key, Key::Enter | Key::Char(' ')) {
                     self.page = Page::Map;
@@ -211,6 +277,8 @@ impl App {
 
     /// Found another fortress. The best score so far is carried over.
     fn new_fortress(&mut self) {
+        self.remember_it();
+        self.in_legends = false;
         let best = self.world.best;
         self.world = World::new(fresh_seed(&mut self.trng));
         self.world.best = best;
@@ -253,6 +321,14 @@ impl App {
                     self.page = Page::Build;
                 }
                 'd' => self.page = Page::Dwarves,
+                't' => {
+                    if self.world.tale().is_some() {
+                        self.choice = 0;
+                        self.page = Page::Tale;
+                    } else {
+                        self.status = "Nobody is waiting for an answer.".into();
+                    }
+                }
                 'l' => {
                     self.log_scroll = 0;
                     self.page = Page::Log;
@@ -370,9 +446,57 @@ impl App {
         }
     }
 
+    fn key_tale(&mut self, key: Key) {
+        if self.came_of_it.take().is_some() {
+            self.page = Page::Map;
+            return;
+        }
+        self.short = false;
+        let choice = match key {
+            Key::Up | Key::Left => {
+                self.choice = 0;
+                return;
+            }
+            Key::Down | Key::Right => {
+                self.choice = 1;
+                return;
+            }
+            Key::Char('1') => 0,
+            Key::Char('2') => 1,
+            Key::Enter | Key::Char(' ') => self.choice,
+            // Not now: it waits, and time goes on.
+            k if k.is_back() => {
+                self.page = Page::Map;
+                self.status = "It waits a while. T opens it again.".into();
+                return;
+            }
+            _ => return,
+        };
+        self.choice = choice;
+        if !self.world.can_answer(choice) {
+            self.short = true;
+            return;
+        }
+        let tale = self.world.tale().map(|t| t.0);
+        self.came_of_it = tale.zip(self.world.answer(choice));
+        self.dirty = true;
+        if self.came_of_it.is_none() {
+            self.page = Page::Map;
+        }
+    }
+
     fn key_log(&mut self, key: Key) {
         match key {
             k if k.is_back() => self.page = Page::Map,
+            Key::Char('l' | 'L') | Key::Enter => {
+                self.page = if self.page == Page::Log { Page::News } else { Page::Log };
+                self.log_scroll = 0;
+            }
+            Key::Up if self.page == Page::Log => {
+                if self.more_above {
+                    self.log_scroll += 1;
+                }
+            }
             Key::Up => self.log_scroll = (self.log_scroll + 1).min(self.world.messages().len().saturating_sub(1)),
             Key::Down => self.log_scroll = self.log_scroll.saturating_sub(1),
             _ => {}
@@ -383,7 +507,7 @@ impl App {
 
     pub fn draw(&mut self) {
         self.screen.clear();
-        if self.world.is_over() {
+        if self.world.is_over() && !matches!(self.page, Page::Log | Page::News) {
             self.draw_fallen();
         } else {
             match self.page {
@@ -391,7 +515,9 @@ impl App {
                 Page::Dwarves => self.draw_dwarves(),
                 Page::Detail => self.draw_detail(),
                 Page::Build => self.draw_build(),
-                Page::Log => self.draw_log(),
+                Page::Log => self.draw_chronicle(),
+                Page::News => self.draw_log(),
+                Page::Tale => self.draw_tale(),
                 Page::Help => self.draw_help(),
             }
         }
@@ -400,21 +526,158 @@ impl App {
 
     fn draw_fallen(&self) {
         let s = &self.screen;
-        let top = s.header("The fortress has fallen");
-        let bottom = s.footer("⏎ new fortress · Backspace leave");
         let w = &self.world;
+        let top = s.header(&format!("{} has fallen", w.name()));
+        let bottom = s.footer("⏎ new fortress  L its story  Backspace leave");
         let years = w.year - 1;
         let lasted = match years {
             0 => format!("It fell in the {} of its first year.", w.season.name().to_lowercase()),
             1 => "It stood for a year.".to_string(),
             n => format!("It stood for {n} years."),
         };
-        let mut y = top + 8;
-        y = s.para(y, bottom, GlyphStyle::Regular, "The stores ran out and the last dwarf is gone.") + 4;
-        y = s.para(y, bottom, GlyphStyle::Regular, &lasted) + 4;
-        y = s.para(y, bottom, GlyphStyle::Bold, &format!("Final score {}. Best ever {}.", w.fortress_score(), w.best)) + 4;
-        y = s.para(y, bottom, GlyphStyle::Regular, &format!("Goals met: {} of {}.", w.goals_met(), GOALS.len())) + 12;
-        s.para(y, bottom, GlyphStyle::Regular, "Next time: keep two or three dwarves farming, and store food before winter.");
+        // The hill in winter, with a stone for each of the last ones.
+        let ground = top + 92;
+        let mid = s.size().x / 2;
+        let slope = |i: isize| (Point::new(mid - 40 - i * i / 6, ground - 60 + i * 2), Point::new(mid + 40 + i * i / 6, ground - 59 + i * 2));
+        s.fill_rects((0..30).step_by(3).map(slope), PixelColor::Dark);
+        s.fill(Point::new(mid - 14, ground - 28), Point::new(mid + 14, ground), PixelColor::Dark);
+        s.line(Point::new(0, ground + 1), Point::new(s.size().x - 1, ground + 1));
+        for (i, x) in [20isize, 48, mid * 2 - 60, mid * 2 - 32].into_iter().enumerate() {
+            let h = 18 + (i as isize % 2) * 6;
+            s.fill(Point::new(x, ground - h), Point::new(x + 11, ground), PixelColor::Light);
+            s.frame(Point::new(x, ground - h), Point::new(x + 11, ground), 1);
+            s.line(Point::new(x + 3, ground - h + 5), Point::new(x + 8, ground - h + 5));
+            s.line(Point::new(x + 3, ground - h + 8), Point::new(x + 8, ground - h + 8));
+        }
+        let mut y = ground + 10;
+        y = s.para(y, bottom, GlyphStyle::Regular, &format!("The stores ran out and the last dwarf is gone. {lasted}")) + 4;
+        // The last thing worth telling, other than the end itself.
+        let told = w.chapters().iter().rev().map(|c| c.text.as_str()).find(|t| !t.contains("starved") && !t.contains("stands empty"));
+        if let Some(t) = told {
+            y = s.para(y, bottom, GlyphStyle::Regular, &format!("People still tell of it: {t}")) + 4;
+        }
+        let score = format!("Final score {}, best ever {}. {} of {} goals.", w.fortress_score(), w.best, w.goals_met(), GOALS.len());
+        y = s.para(y, bottom, GlyphStyle::Bold, &score) + 6;
+        y = self.draw_legends(y, bottom - 52, 1);
+        s.para(y + 6, bottom, GlyphStyle::Regular, "Next time: keep two or three dwarves farming, and store food before winter.");
+    }
+
+    /// Fortresses of old, newest first. `skip` leaves out the newest ones.
+    fn draw_legends(&self, mut y: isize, bottom: isize, skip: usize) -> isize {
+        let s = &self.screen;
+        let all = self.legends.as_deref().unwrap_or_default();
+        for (i, l) in all.iter().rev().skip(skip).enumerate() {
+            if y + 34 > bottom {
+                break;
+            }
+            if i == 0 {
+                y = s.para(y, bottom, GlyphStyle::Bold, "Legends");
+            }
+            let years = match l.years {
+                0 => "under a year".to_string(),
+                1 => "1 year".to_string(),
+                n => format!("{n} years"),
+            };
+            y = s.para(y, bottom, GlyphStyle::Regular, &format!("{}: {years}, score {}", l.name, l.score));
+        }
+        y
+    }
+
+    /// Something that asks for an answer, or what came of it.
+    fn draw_tale(&mut self) {
+        let s = &self.screen;
+        let done = self.came_of_it.as_ref();
+        let waiting = self.world.tale();
+        let Some(tale) = done.map(|d| d.0).or(waiting.map(|t| t.0)) else { return };
+        let top = s.header(tale.title);
+        let bottom = s.footer(if done.is_some() { "any key: back to the map" } else { "↑↓ or 1 2  ⏎ choose  Backspace later" });
+        // The picture, in a double frame.
+        const CELL: isize = 9;
+        let side = 16 * CELL;
+        let (x0, y0) = ((s.size().x - side) / 2, top + 18);
+        s.frame(Point::new(x0 - 14, y0 - 14), Point::new(x0 + side + 13, y0 + side + 13), 3);
+        s.frame(Point::new(x0 - 9, y0 - 9), Point::new(x0 + side + 8, y0 + side + 8), 1);
+        let mut rects = Vec::new();
+        for (r, row) in tale.icon.iter().enumerate() {
+            let on = |c: isize| c < 16 && row & (0x8000 >> c) != 0;
+            let mut c = 0;
+            while c < 16 {
+                let from = c;
+                while on(c) {
+                    c += 1;
+                }
+                if c > from {
+                    let y = y0 + r as isize * CELL;
+                    rects.push((Point::new(x0 + from * CELL, y), Point::new(x0 + c * CELL - 1, y + CELL - 1)));
+                }
+                c += 1;
+            }
+        }
+        s.fill_rects(rects, PixelColor::Dark);
+        let mut y = y0 + side + 26;
+        if let Some((_, said)) = done {
+            s.para(y, bottom, GlyphStyle::Regular, said);
+            return;
+        }
+        let Some((_, a, b)) = waiting else { return };
+        y = s.para(y, bottom, GlyphStyle::Regular, &Tale::fill(tale.text, a, b)) + 12;
+        let h = s.line_height(GlyphStyle::Bold) + 6;
+        for (i, c) in tale.choices.iter().enumerate() {
+            let line = format!("{}  {}", i + 1, Tale::fill(c, a, b));
+            s.text_in(Point::new(14, y + 4), Point::new(s.size().x - 14, y + h), GlyphStyle::Bold, &line);
+            if i == self.choice {
+                s.frame(Point::new(6, y), Point::new(s.size().x - 7, y + h), 2);
+            }
+            y += h + 4;
+        }
+        if self.short {
+            let r = &self.world.resources;
+            let have = format!("There is not enough for that. You have {} stone, {} food and {} drinks.", r.stone, r.food, r.drinks);
+            s.para(y + 6, bottom, GlyphStyle::Regular, &have);
+        }
+    }
+
+    /// The history of the place, by year and season. Scrolls by whole lines of it.
+    fn draw_chronicle(&mut self) {
+        let s = &self.screen;
+        let w = &self.world;
+        let top = s.header(&format!("The story of {}", w.name()));
+        let bottom = s.footer("↑ older  ↓ newer  L daily news  Backspace back");
+        let all = w.chapters();
+        let columns = s.size().x - 12;
+        // How many fit, counted back from the newest one shown. About 48 characters to a line.
+        let lh = s.line_height(GlyphStyle::Regular);
+        let lines = |t: &str| (t.len() as isize * 13 / 2 / columns + 1) * lh + 6;
+        let heading = lh + 8;
+        let end = all.len() - self.log_scroll.min(all.len().saturating_sub(1));
+        let mut start = end;
+        let mut room = bottom - top - heading;
+        while start > 0 {
+            let c = &all[start - 1];
+            let new = start == end || all[start].season != c.season || all[start].year != c.year;
+            let need = lines(&c.text) + if new { heading } else { 0 };
+            if need > room {
+                break;
+            }
+            room -= need;
+            start -= 1;
+        }
+        let mut y = top;
+        let mut last = None;
+        for c in all.iter().skip(start.min(end.saturating_sub(1))).take(end - start.min(end.saturating_sub(1))) {
+            if last != Some((c.year, c.season)) {
+                last = Some((c.year, c.season));
+                y = s.para(y + 4, bottom, GlyphStyle::Bold, &format!("{}, year {}", c.season.name(), c.year)) + 2;
+            }
+            y = s.para(y, bottom, GlyphStyle::Regular, &c.text) + 4;
+        }
+        if all.is_empty() {
+            y = s.para(y, bottom, GlyphStyle::Regular, "Nothing has been written down yet.");
+        }
+        if self.log_scroll == 0 {
+            self.draw_legends(y + 10, bottom, 0);
+        }
+        self.more_above = start > 0;
     }
 
     fn draw_map(&mut self) {
@@ -425,7 +688,7 @@ impl App {
             (_, 1) => String::new(),
             (_, n) => format!(" · x{n}"),
         };
-        let mut y = s.header(&format!("{} {}, year {} · score {}{}", w.season.name(), w.day, w.year, w.fortress_score(), run)) - 2;
+        let mut y = s.header(&format!("{} · {} {}, year {}{}", w.name(), w.season.name(), w.day, w.year, run)) - 2;
         let mark = if w.is_marked(self.cx, self.cy) { " (to dig)" } else { "" };
         let here = match w.dwarf_at(self.cx, self.cy) {
             Some(i) => w.dwarves[i].name().to_string(),
@@ -443,7 +706,7 @@ impl App {
             "Stone {} · Wood {} · Food {} · Ore {} · Metal {} · Drink {}",
             short(r.stone), short(r.wood), short(r.food), short(r.ore), short(r.metal), short(r.drinks)
         ));
-        line(&w.goal().map_or("Every goal met. Long may you rule!".to_string(), |g| format!("Goal: {}", g.text)));
+        line(&w.goal().map_or(format!("Score {} · every goal met", w.fortress_score()), |g| format!("Score {} · {}", w.fortress_score(), g.text)));
         line(if self.status.is_empty() { w.messages().back().map_or("", |m| m.as_str()) } else { &self.status });
         y += 2;
 
@@ -514,6 +777,9 @@ impl App {
             }
             y += h + 4;
         }
+        let quirk = QUIRKS[(d.name as usize * 5 + self.world.name().len()) % QUIRKS.len()];
+        y = s.para(y + 4, bottom, GlyphStyle::Regular, quirk);
+        y = s.para(y, bottom, GlyphStyle::Regular, &d.story());
         s.para(y + 6, bottom, GlyphStyle::Small, "Skills run to 20 and grow with use. Dwarves eat and sleep by themselves, then go back to work.");
     }
 
@@ -548,8 +814,8 @@ impl App {
 
     fn draw_log(&mut self) {
         let s = &self.screen;
-        let top = s.header("The story so far");
-        let bottom = s.footer("↑ older · ↓ newer · Backspace back");
+        let top = s.header("Daily news");
+        let bottom = s.footer("↑ older  ↓ newer  L chronicle  Backspace back");
         let lh = s.line_height(GlyphStyle::Regular);
         let rows = (((bottom - top) / lh).max(1)) as usize;
         let msgs = self.world.messages();
@@ -565,7 +831,7 @@ impl App {
 
     fn draw_help(&mut self) {
         let s = &self.screen;
-        let top = s.header("Fortress");
+        let top = s.header(&self.world.name());
         let bottom = s.footer(if self.world.tick == 0 { "⏎ start" } else { "⏎ back to the map" });
         let mut y = top;
         if !self.status.is_empty() {
@@ -583,7 +849,8 @@ impl App {
             ("B", "build, or take something down"),
             ("S", "smelt 3 ore into 2 metal"),
             ("W", "brew 5 food into 8 drinks"),
-            ("L", "the story so far"),
+            ("L", "the story so far, and the news"),
+            ("T", "answer whoever is waiting"),
             ("Space", "stop time, or let it run"),
             ("F", "faster: x4, x12, back to x1"),
             ("N", "abandon this fortress, start another"),
