@@ -1,26 +1,28 @@
 # precursor-fortress
 
-A small fortress-building management sim for [Precursor](https://precursor.dev), inspired by Dwarf Fortress (it is not DF and borrows nothing from it). Seven dwarves, a hand-built starter fortress, a text map, and an economy you steer by digging, building and assigning jobs.
+A small fortress-building management sim for [Precursor](https://precursor.dev), inspired by Dwarf Fortress (it is not DF and borrows nothing from it). Seven dwarves, a hand-built starter fortress, a map of small pictures, ten goals, and an economy you steer by digging, building and assigning jobs.
 
 ## How it plays
 
-- The map is 40x30 tiles of text. `X` is your cursor, `@` a dwarf, `:` a dig order. Rooms (hall, three bedrooms, workshop, farm, storage) are joined by doors and corridors; a shaft runs down into the rock. The map scrolls to follow the cursor.
+- The map is 40x30 tiles and fits the screen whole. Black is wall, stripes are rock, diamonds are ore, white is open floor; a box is your cursor and a cross is a dig order. Rooms (hall, three bedrooms, workshop, farm, storage) are joined by doors and corridors; a shaft runs down into the rock. On a smaller screen the map scrolls to follow the cursor.
+- Ten goals, one after another, from "Give a dwarf the mining job" to a score of 6,000. The current one is on the map screen, and the help says how to meet it. The best score is kept from one fortress to the next.
 - Mark rock or ore for digging (`m`/Enter), then give dwarves the **Mining** job. Miners walk to the nearest reachable order and dig it: +2 stone per tile, +3 ore from ore veins, and a small chance of ore from plain rock. With no orders there is no stone.
-- **Farming** dwarves work the farm plots and produce food (not in winter); crops are planted each spring and harvested each autumn (+5 food per crop). **Woodcutting** dwarves go up to the surface and fell trees for wood. Skills improve slowly with use.
+- **Farming** dwarves work the farm plots and produce food (not in winter); crops are planted each spring and harvested each autumn (+5 food per crop). **Woodcutting** dwarves go up to the surface and fell trees for wood; young trees grow each spring. Dwarves walk a tile a tick and work every third tick. Skills improve slowly with use.
 - Needs come first, then the job resumes: dwarves eat when hungry and sleep when tired, and keep the job you gave them.
-- Build on bare floor: bed, table, chair, door, barrel (wood), wall (stone), anvil (metal). Smelt 3 ore into 2 metal (`s`), brew 5 food into 8 drinks (`w`). Metal, drinks and furniture count toward the score; the anvil has no other function.
-- Migrants arrive (about one event in ten, every 50 ticks) only if you own more beds than dwarves, up to 12 dwarves. A dwarf with maximum hunger and no food loses health and dies; when the last dwarf dies the fortress falls and you can start a new one.
+- Happiness drifts up or down with their life: food, drink, rest, a bed for everyone, and tables and chairs. Only a dwarf below 35 may throw a tantrum.
+- Build on bare floor: bed, table, chair, door, barrel (wood), wall (stone), anvil (metal). Smelt 3 ore into 2 metal (`s`), brew 5 food into 8 drinks (`w`). Every stock and all furniture count toward the score. The build menu can also take down what is under the cursor; nothing is given back.
+- Migrants arrive (about three events in ten, one event every 50 ticks) only if you own more beds than dwarves, up to 12 dwarves. A dwarf with maximum hunger and no food loses health and dies; when the last dwarf dies the fortress falls and you can start a new one.
 - Resources never exceed 99,999; all stats and skills are clamped.
-- One tick is 2 seconds of real time **while the app is in front**. Nothing runs, and no time is made up, while another app has focus.
+- One tick is 2 seconds of real time **while the app is in front**; `f` runs 4 or 12 ticks in that time. Reading the help stops the clock. Nothing runs, and no time is made up, while another app has focus.
 
 ## Keys
 
 | Screen | Keys |
 |---|---|
-| Map | Arrows move the cursor; `m` or Enter mark/unmark dig; `b` build; `d` dwarves; `l` log; `s` smelt; `w` brew; Space pause; `?` or F1 help; Backspace or F4 leave |
-| Dwarves | Up/Down pick, Enter detail, Backspace or F4 back |
-| Dwarf detail | `1` idle, `2` mining, `3` farming, `4` woodcutting; Backspace or F4 back |
-| Build | Up/Down pick, Enter build at the cursor, Backspace or F4 back |
+| Map | Arrows move the cursor; `m` or Enter mark/unmark dig; `b` build; `d` dwarves; `l` log; `s` smelt; `w` brew; Space pause; `f` speed; `n` twice to start over; `?` or F1 help; Backspace or F4 leave |
+| Dwarves | Up/Down pick, `1` to `4` give a job, Enter detail, Backspace or F4 back |
+| Dwarf detail | Up/Down next dwarf; `1` idle, `2` mining, `3` farming, `4` woodcutting; Backspace or F4 back |
+| Build | Up/Down pick, Enter build at the cursor or take down what is there, Backspace or F4 back |
 | Log | Up/Down scroll, Backspace or F4 back |
 | Fortress fallen | Enter new fortress, Backspace or F4 leave |
 
@@ -33,8 +35,7 @@ PDDB dictionary `fortress`, key `fortress`: one versioned JSON blob (under 20 KB
 ## Limitations
 
 - Dwarves don't haul, build or fight; jobs are Idle, Mining, Farming and Woodcutting. There is no z-level, water flow, or combat.
-- Furniture has no effect on happiness yet beyond score.
-- Monospace map cells are assumed 8 px wide for the 40-column view; layout hasn't been checked on a device. Renode capture not yet run: `capture.py` is written but not executed; verification so far is the hosted build, clippy, lint and host tests.
+- Layout hasn't been checked on a device. Renode capture not yet run: `capture.py` is written but not executed; verification so far is the hosted build, clippy, lint and host tests.
 - Earlier versions had no persistence, so there is nothing to migrate.
 
 ## Building
@@ -51,6 +52,7 @@ Host tests alone: `cd core && cargo test`.
 
 ```
 core/src/tile.rs      tiles, glyphs, walkability
+core/src/draw.rs      the map as rectangles
 core/src/world.rs     map generation, dwarf AI, economy, calendar, save format
 core/tests/sim.rs     connectivity, long-run bounds, economy, save/restore tests
 src/main.rs, app.rs   GAM registration, key mapping, drawing, saving

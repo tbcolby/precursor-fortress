@@ -527,3 +527,171 @@ fn messages_are_capped() {
     }
     assert_eq!(w.messages().len(), 50);
 }
+
+#[test]
+fn well_fed_dwarves_stay_happy() {
+    // Regression: happiness fell every tick above hunger 70 but rose only below 30, and nobody ate
+    // until 80, so every fortress ended up at 0 however much food and drink it had.
+    let mut w = World::new(42);
+    for _ in 0..1500 {
+        w.resources.food = 500;
+        w.resources.drinks = 500;
+        w.step();
+    }
+    let h: Vec<u8> = w.dwarves.iter().map(|d| d.happiness).collect();
+    assert!(h.iter().all(|&h| h >= 50), "{h:?}");
+}
+
+#[test]
+fn hardship_makes_them_miserable_and_comfort_makes_them_happy() {
+    let run = |food: u32, drinks: u32, beds: usize| {
+        let mut w = World::new(5);
+        w.resources.wood = RES_CAP;
+        let mut n = 0;
+        for x in 11..=28 {
+            if n < beds && w.build(x, 9, Tile::Bed).is_ok() {
+                n += 1;
+            }
+        }
+        for _ in 0..600 {
+            w.resources.food = food;
+            w.resources.drinks = drinks;
+            for d in w.dwarves.iter_mut() {
+                d.health = STAT_MAX;
+            }
+            w.step();
+        }
+        w.dwarves.iter().map(|d| d.happiness as u32).sum::<u32>() / w.dwarves.len() as u32
+    };
+    let (poor, plain, good) = (run(0, 0, 0), run(500, 500, 0), run(500, 500, 6));
+    assert!(poor < 35 && poor < plain && plain < good && good >= 70, "{poor} {plain} {good}");
+}
+
+#[test]
+fn nobody_throws_a_tantrum_in_a_comfortable_fortress() {
+    let mut w = World::new(6);
+    for _ in 0..6000 {
+        w.resources.food = 500;
+        w.resources.drinks = 500;
+        w.step();
+        assert!(!w.messages().iter().any(|m| m.contains("tantrum")));
+    }
+}
+
+#[test]
+fn brewing_and_smelting_raise_the_score() {
+    // Regression: drinks and ore counted for nothing, so brewing lowered the score.
+    let mut w = World::new(6);
+    w.resources.ore = 3;
+    let s = w.fortress_score();
+    assert!(w.brew_drinks());
+    let brewed = w.fortress_score();
+    assert!(brewed > s);
+    assert!(w.smelt_ore());
+    assert!(w.fortress_score() > brewed);
+}
+
+#[test]
+fn trees_come_back_in_spring_without_fencing_anyone_in() {
+    let mut w = World::new(12);
+    for i in 0..w.dwarves.len() {
+        w.set_job(i, Job::Woodcutting);
+    }
+    for _ in 0..(DAYS_PER_SEASON as u32 * TICKS_PER_DAY * 4 - 5) {
+        w.resources.food = 500;
+        w.step();
+    }
+    assert_eq!(count(&w, Tile::Tree), 0, "all felled in the first year");
+    for i in 0..w.dwarves.len() {
+        w.set_job(i, Job::Idle);
+    }
+    for _ in 0..10 {
+        w.step();
+    }
+    assert_eq!((w.season, w.year), (Season::Spring, 2));
+    assert!(count(&w, Tile::Tree) >= 5);
+    let seen = reachable_from(&w, 19, 4);
+    for y in 0..MAP_H {
+        for x in 0..MAP_W {
+            assert!(!w.get(x, y).walkable() || seen[y * MAP_W + x], "({x},{y}) is cut off");
+        }
+    }
+}
+
+#[test]
+fn a_miner_walks_a_tile_a_tick_and_says_what_it_is_doing() {
+    let mut w = World::new(8);
+    w.set_job(0, Job::Mining);
+    w.step();
+    w.step();
+    w.step();
+    assert_eq!(w.dwarves[0].doing(), "Waiting for dig orders");
+    w.dwarves[0].x = 20;
+    w.dwarves[0].y = 11;
+    w.designate_mine(21, 20);
+    for _ in 0..8 {
+        w.step();
+    }
+    assert_eq!((w.dwarves[0].y, w.dwarves[0].doing()), (19, "Walking to the dig"));
+    for _ in 0..4 {
+        w.step();
+    }
+    assert_eq!(w.get(21, 20), Tile::Floor, "dug at once on arrival");
+}
+
+#[test]
+fn goals_are_met_in_order_and_saved() {
+    let mut w = World::new(8);
+    assert_eq!(w.goal(), Some(&GOALS[0]));
+    w.resources.metal = 9; // a later goal's condition doesn't skip ahead
+    w.step();
+    assert_eq!(w.goals_met(), 0);
+    w.set_job(0, Job::Mining);
+    w.step();
+    assert_eq!(w.goals_met(), 1);
+    assert!(w.messages().iter().any(|m| m.starts_with("Goal met!")));
+    for y in 18..25 {
+        w.designate_mine(21, y);
+    }
+    for _ in 0..200 {
+        w.resources.food = 100;
+        w.step();
+    }
+    assert_eq!(w.goals_met(), 2);
+    let s: Saved = serde_json::from_str(&serde_json::to_string(&w.to_saved()).unwrap()).unwrap();
+    assert_eq!(World::from_saved(&s).unwrap(), w);
+}
+
+#[test]
+fn saves_from_before_goals_still_load() {
+    let mut v = serde_json::to_value(World::new(8).to_saved()).unwrap();
+    let o = v.as_object_mut().unwrap();
+    for k in ["goals_met", "dug", "best"] {
+        assert!(o.remove(k).is_some());
+    }
+    for d in o["dwarves"].as_array_mut().unwrap() {
+        d.as_object_mut().unwrap().remove("progress");
+    }
+    let s: Saved = serde_json::from_value(v).unwrap();
+    assert_eq!(World::from_saved(&s).unwrap().goals_met(), 0);
+}
+
+#[test]
+fn dismantle_clears_what_was_built_and_nothing_else() {
+    let mut w = World::new(8);
+    assert!(w.dismantle(34, 8), "the anvil");
+    assert_eq!(w.get(34, 8), Tile::Floor);
+    assert!(w.dismantle(31, 7), "a wall");
+    assert!(!w.dismantle(20, 20) && !w.dismantle(0, 10) && !w.dismantle(MAP_W, 0) && !w.dismantle(12, 14));
+}
+
+#[test]
+fn an_untouched_fortress_lasts_its_first_year() {
+    for seed in 1..=8 {
+        let mut w = World::new(seed);
+        for _ in 0..(DAYS_PER_SEASON as u32 * TICKS_PER_DAY * 4) {
+            w.step();
+        }
+        assert_eq!(w.dwarves.len(), 7, "seed {seed}, food {}", w.resources.food);
+    }
+}
