@@ -8,6 +8,4 @@ license = "Apache-2.0"
 # Keep this crate free of xous/gam/pddb so `cargo test` runs on any machine.
 [dependencies]
 serde = { version = "1.0", default-features = false, features = ["derive", "alloc"] }
-
-[dev-dependencies]
 serde_json = "1.0"

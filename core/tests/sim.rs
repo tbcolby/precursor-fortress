@@ -462,7 +462,7 @@ fn save_round_trip_continues_identically() {
     let json = serde_json::to_string(&a.to_saved()).unwrap();
     assert!(json.len() < 20_000, "save is {} bytes", json.len());
     let saved: Saved = serde_json::from_str(&json).unwrap();
-    let mut b = World::from_saved(&saved).unwrap();
+    let mut b = World::from_saved(saved).unwrap();
     assert_eq!(a, b);
     for _ in 0..500 {
         a.step();
@@ -474,11 +474,11 @@ fn save_round_trip_continues_identically() {
 #[test]
 fn restore_rejects_bad_data() {
     let good = World::new(2).to_saved();
-    assert!(World::from_saved(&good).is_ok());
+    assert!(World::from_saved(good.clone()).is_ok());
     let t = |f: &dyn Fn(&mut Saved)| {
         let mut s = good.clone();
         f(&mut s);
-        World::from_saved(&s)
+        World::from_saved(s)
     };
     assert_eq!(t(&|s| s.version = SAVE_VERSION + 1), Err(LoadError::NewerVersion(SAVE_VERSION + 1)));
     assert_eq!(t(&|s| s.map.pop().map(|_| ()).unwrap_or(())), Err(LoadError::Corrupt));
@@ -502,7 +502,7 @@ fn restore_caps_messages_and_tick_saturates() {
     let mut s = World::new(3).to_saved();
     s.messages = (0..500).map(|i| format!("m{i}")).collect();
     s.tick = u32::MAX;
-    let mut w = World::from_saved(&s).unwrap();
+    let mut w = World::from_saved(s).unwrap();
     assert_eq!(w.messages().len(), 50);
     assert_eq!(w.messages().back().unwrap(), "m499");
     w.step();
@@ -659,7 +659,7 @@ fn goals_are_met_in_order_and_saved() {
     }
     assert_eq!(w.goals_met(), 2);
     let s: Saved = serde_json::from_str(&serde_json::to_string(&w.to_saved()).unwrap()).unwrap();
-    assert_eq!(World::from_saved(&s).unwrap(), w);
+    assert_eq!(World::from_saved(s).unwrap(), w);
 }
 
 #[test]
@@ -673,7 +673,7 @@ fn saves_from_before_goals_still_load() {
         d.as_object_mut().unwrap().remove("progress");
     }
     let s: Saved = serde_json::from_value(v).unwrap();
-    assert_eq!(World::from_saved(&s).unwrap().goals_met(), 0);
+    assert_eq!(World::from_saved(s).unwrap().goals_met(), 0);
 }
 
 #[test]
@@ -730,7 +730,7 @@ fn every_story_comes_once_and_both_answers_work() {
             check_invariants(&w);
         }
         assert_eq!(w.cat.is_some(), choice == 0, "the cat stays if it may");
-        let back = World::from_saved(&w.to_saved()).unwrap();
+        let back = World::from_saved(w.to_saved()).unwrap();
         assert_eq!(back, w);
     }
 }
@@ -797,14 +797,14 @@ fn a_fortress_from_before_the_stories_still_opens() {
             d.as_object_mut().unwrap().remove(k);
         }
     }
-    let mut old = World::from_saved(&serde_json::from_value::<Saved>(v.clone()).unwrap()).unwrap();
+    let mut old = World::from_saved(serde_json::from_value::<Saved>(v.clone()).unwrap()).unwrap();
     assert_eq!((old.tick, old.name(), old.chapters().len()), (w.tick, "Coppergate".into(), 1));
     until_tale(&mut old);
     // Nonsense in the story is left out, and the fortress still opens.
     v["cat"] = serde_json::json!([200, 200]);
     v["tale"] = serde_json::json!({"id": 99, "who": 1, "other": 250});
     v["chapters"] = serde_json::json!([{"year": 1, "season": "Spring", "text": "x".repeat(5000)}]);
-    let odd = World::from_saved(&serde_json::from_value::<Saved>(v).unwrap()).unwrap();
+    let odd = World::from_saved(serde_json::from_value::<Saved>(v).unwrap()).unwrap();
     assert!(odd.cat.is_none() && odd.tale().is_none() && odd.chapters().len() == 1);
 }
 

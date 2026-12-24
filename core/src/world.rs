@@ -2006,46 +2006,37 @@ impl World {
     /// Give back the room searches need, before something else needs it.
     pub fn tidy(&mut self) { self.finder = Finder::default(); }
 
-    pub fn to_saved(&self) -> Saved {
-        Saved {
-            version: SAVE_VERSION,
-            map: self.map[..LEVEL].iter().map(|t| t.glyph()).collect(),
-            marks: self.orders.iter().copied().filter(|i| !self.is_stairs_order(*i as usize)).collect(),
-            stairs: self.orders.iter().copied().filter(|i| self.is_stairs_order(*i as usize)).collect(),
-            deep: pack(self.map[LEVEL..].iter().map(|t| t.glyph())),
-            known: pack(self.flags.iter().map(|f| if f & KNOWN != 0 { 'y' } else { 'n' })),
-            creatures: self.creatures.clone(),
-            wet: self.wet.clone(),
-            flood: self.flood,
-            found: self.found,
-            goals: self.goals,
-            dwarves: self.dwarves.clone(),
-            resources: self.resources,
-            year: self.year,
-            season: self.season,
-            day: self.day,
-            tick: self.tick,
-            messages: self.messages.iter().cloned().collect(),
-            rng: self.rng,
-            arrivals: self.arrivals,
-            goals_met: 0,
-            dug: self.dug,
-            best: self.best,
-            title: self.title,
-            chapters: self.chapters.iter().cloned().collect(),
-            tale: self.tale,
-            told: self.told,
-            quiet_days: self.quiet_days,
-            cat: self.cat,
-            bonds: self.bonds.clone(),
-            graves: self.graves.clone(),
-            small_talk: self.small_talk,
+    /// The whole fortress as it is stored, in a block of exactly the size it takes. It is written
+    /// straight from the world: a copy of it all would not fit beside it.
+    pub fn to_bytes(&self) -> serde_json::Result<Vec<u8>> {
+        struct Count(usize);
+        impl std::io::Write for Count {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                self.0 += b.len();
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
         }
+        let mut n = Count(0);
+        serde_json::to_writer(&mut n, &Stored(self))?;
+        let mut out = Vec::with_capacity(n.0);
+        serde_json::to_writer(&mut out, &Stored(self))?;
+        Ok(out)
+    }
+
+    /// The same as [`to_bytes`](Self::to_bytes), taken apart.
+    pub fn to_saved(&self) -> Saved { self.to_bytes().and_then(|b| serde_json::from_slice(&b)).expect("what was just written can be read") }
+
+    pub fn from_bytes(b: Vec<u8>) -> Result<World, LoadError> {
+        let s = serde_json::from_slice(&b).map_err(|_| LoadError::Corrupt);
+        // Not both at once.
+        drop(b);
+        World::from_saved(s?)
     }
 
     /// Validate and load. Anything out of range is `Corrupt`; nothing is clamped
     /// silently except messages beyond the cap.
-    pub fn from_saved(s: &Saved) -> Result<World, LoadError> {
+    pub fn from_saved(mut s: Saved) -> Result<World, LoadError> {
         if s.version > SAVE_VERSION {
             return Err(LoadError::NewerVersion(s.version));
         }
@@ -2111,7 +2102,8 @@ impl World {
             }
         }
         let cat = s.cat.filter(|c| (c.0 as usize) < MAP_W && (c.1 as usize) < MAP_H && map[idx(c.0 as usize, c.1 as usize)].walkable());
-        let mut chapters: VecDeque<Chapter> = s.chapters.iter().rev().take(MAX_CHAPTERS).rev().cloned().collect();
+        let extra = s.chapters.len().saturating_sub(MAX_CHAPTERS);
+        let mut chapters: VecDeque<Chapter> = s.chapters.drain(..).skip(extra).collect();
         chapters.retain(|c| c.text.len() <= CHAPTER_LEN);
         if chapters.is_empty() {
             chapters.push_back(Chapter { year: s.year, season: s.season, text: "Nobody had time to write before. This is where the book begins.".into() });
@@ -2124,7 +2116,7 @@ impl World {
             goals = (1 << s.goals_met.min(10)) - 1;
             creatures.clear();
         }
-        let mut dwarves = s.dwarves.clone();
+        let mut dwarves = std::mem::take(&mut s.dwarves);
         let mut tale = s.tale.filter(|p| (p.id as usize) < tale::COUNT);
         if s.version < 3 {
             for d in &mut dwarves {
@@ -2135,7 +2127,10 @@ impl World {
                 (p.who, p.other) = (renamed(p.who), renamed(p.other));
             }
         }
-        let graves = s.graves.iter().filter(|g| map.get(g.at as usize) == Some(&Tile::Grave)).cloned().collect();
+        let mut graves = std::mem::take(&mut s.graves);
+        graves.retain(|g| map.get(g.at as usize) == Some(&Tile::Grave));
+        let extra = s.messages.len().saturating_sub(MAX_MESSAGES);
+        let messages = s.messages.drain(..).skip(extra).collect();
         let mut w = World {
             map,
             flags,
@@ -2149,12 +2144,12 @@ impl World {
             searches: SEARCHES,
             seen_down_to: 0,
             dwarves,
-            resources: *r,
+            resources: s.resources,
             year: s.year,
             season: s.season,
             day: s.day,
             tick: s.tick,
-            messages: s.messages.iter().rev().take(MAX_MESSAGES).rev().cloned().collect(),
+            messages,
             rng: s.rng,
             arrivals: s.arrivals,
             goals,
@@ -2167,7 +2162,7 @@ impl World {
             told: s.told,
             quiet_days: if s.quiet_days == 0 && s.version < 2 { FIRST_TALE } else { s.quiet_days },
             cat,
-            bonds: s.bonds.clone(),
+            bonds: s.bonds,
             graves,
             small_talk: s.small_talk,
         };
@@ -2182,6 +2177,58 @@ impl World {
         w.count();
         w.seen_down_to = w.flags.iter().rposition(|f| f & KNOWN != 0).map_or(0, |i| i / LEVEL);
         Ok(w)
+    }
+}
+
+/// The world on its way into the store. The names are those of [`Saved`].
+struct Stored<'a>(&'a World);
+
+/// Written one after another as a list.
+struct Each<F>(F);
+
+impl<I: Iterator<Item: Serialize>, F: Fn() -> I> Serialize for Each<F> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> { s.collect_seq((self.0)()) }
+}
+
+impl Serialize for Stored<'_> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let w = self.0;
+        let orders = |stairs: bool| Each(move || w.orders.iter().filter(move |i| w.is_stairs_order(**i as usize) == stairs));
+        let mut o = s.serialize_struct("Saved", 32)?;
+        o.serialize_field("version", &SAVE_VERSION)?;
+        o.serialize_field("map", &w.map[..LEVEL].iter().map(|t| t.glyph()).collect::<String>())?;
+        o.serialize_field("marks", &orders(false))?;
+        o.serialize_field("stairs", &orders(true))?;
+        o.serialize_field("deep", &pack(w.map[LEVEL..].iter().map(|t| t.glyph())))?;
+        o.serialize_field("known", &pack(w.flags.iter().map(|f| if f & KNOWN != 0 { 'y' } else { 'n' })))?;
+        o.serialize_field("creatures", &w.creatures)?;
+        o.serialize_field("wet", &w.wet)?;
+        o.serialize_field("flood", &w.flood)?;
+        o.serialize_field("found", &w.found)?;
+        o.serialize_field("goals", &w.goals)?;
+        o.serialize_field("dwarves", &w.dwarves)?;
+        o.serialize_field("resources", &w.resources)?;
+        o.serialize_field("year", &w.year)?;
+        o.serialize_field("season", &w.season)?;
+        o.serialize_field("day", &w.day)?;
+        o.serialize_field("tick", &w.tick)?;
+        o.serialize_field("messages", &w.messages)?;
+        o.serialize_field("rng", &w.rng)?;
+        o.serialize_field("arrivals", &w.arrivals)?;
+        o.serialize_field("goals_met", &0)?;
+        o.serialize_field("dug", &w.dug)?;
+        o.serialize_field("best", &w.best)?;
+        o.serialize_field("title", &w.title)?;
+        o.serialize_field("chapters", &w.chapters)?;
+        o.serialize_field("tale", &w.tale)?;
+        o.serialize_field("told", &w.told)?;
+        o.serialize_field("quiet_days", &w.quiet_days)?;
+        o.serialize_field("cat", &w.cat)?;
+        o.serialize_field("bonds", &w.bonds)?;
+        o.serialize_field("graves", &w.graves)?;
+        o.serialize_field("small_talk", &w.small_talk)?;
+        o.end()
     }
 }
 

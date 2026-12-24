@@ -31,16 +31,22 @@ pub fn fits(w: i32, h: i32) -> (usize, usize) {
 }
 
 /// The first cell of the window so that `at` is well inside it. It moves by half a window at a time,
-/// not by a cell with every step: the whole picture changes when it does.
+/// not by a cell with every step: the whole picture changes when it does. It only ever stands at
+/// whole halves of a window or at the far edge, which is where the ground repeats (see [`rock`]).
 pub fn follow(at: usize, origin: usize, view: usize, total: usize) -> usize {
     let room = 1.min(view / 4);
     let last = total.saturating_sub(view);
-    let inside = (at >= origin + room || origin == 0) && (at + room < origin + view || origin >= last);
-    if inside && at >= origin && at < origin + view {
-        origin.min(last)
-    } else {
-        at.saturating_sub(view / 2).min(last)
+    let half = (view / 2).max(1);
+    // Not a leap and then a cell more.
+    let stand = |k: usize| if k * half + 2.min(half / 4) < last { k * half } else { last };
+    let mut k = (0..).find(|k| stand(*k) >= origin.min(last)).unwrap_or(0);
+    while k > 0 && at < stand(k) + room {
+        k -= 1;
     }
+    while stand(k) < last && at + room >= stand(k) + view {
+        k += 1;
+    }
+    stand(k)
 }
 
 /// The cell under a pixel of the picture `map` draws.
@@ -59,6 +65,10 @@ fn hash(x: usize, y: usize, k: usize) -> usize {
     (v ^ v >> 13) as usize
 }
 
+/// How far the ground goes on before it repeats.
+const ACROSS: usize = 10;
+const DOWN: usize = 4;
+
 /// Where the layers lie within a cell, by level: more of them further down.
 fn layers(z: usize) -> &'static [i32] {
     match z {
@@ -71,15 +81,18 @@ fn layers(z: usize) -> &'static [i32] {
     }
 }
 
+/// The layers repeat every ten cells across and every four down. The window moves by as much, so
+/// that nearly all of the rock is on the screen already when it does.
 fn rock(c: &mut Canvas, (x, y, z): (usize, usize, usize), px: i32, py: i32) {
+    let (x, y) = (x % ACROSS, y % DOWN);
     for (k, &l) in layers(z).iter().enumerate() {
-        let h = hash(x / 2, y * 9 + k, z);
+        let h = hash(x / 4, y * 9 + k, z);
         // A layer rises and falls a little, and now and then it breaks off.
         let up = match h % 5 {
             0 if z < 9 => 1,
             _ => 0,
         };
-        let (a, b) = match hash(x, y * 9 + k, z + 50) % 9 {
+        let (a, b) = match hash(x, y * 9 + k, z + 50) % 11 {
             0 => (0, 9),
             1 => (6, 15),
             _ => (0, 15),
@@ -90,15 +103,13 @@ fn rock(c: &mut Canvas, (x, y, z): (usize, usize, usize), px: i32, py: i32) {
 
 fn water(c: &mut Canvas, x: usize, y: usize, px: i32, py: i32) {
     c.fill((px, py, px + 15, py + 15), true);
-    // Light on the waves.
-    for k in 0..2usize {
-        let h = hash(x, y * 2 + k, 7);
-        if h % 3 != 0 {
-            let (a, w) = ((h / 8 % 8) as i32, 3 + (h / 64 % 4) as i32);
-            let row = py + 3 + 8 * k as i32 + (h / 512 % 3) as i32;
-            c.fill((px + a, row, px + a + w, row), false);
-            c.fill((px + a + w, row - 1, px + a + w + 2, row - 1), false);
-        }
+    // Light on the waves, here and there.
+    let h = hash(x % ACROSS, y, 7);
+    if h % 5 < 2 {
+        let (a, w) = ((h / 8 % 6) as i32, 4 + (h / 64 % 4) as i32);
+        let row = py + 3 + (h / 512 % 10) as i32;
+        c.fill((px + a, row, px + a + w, row), false);
+        c.fill((px + a + w, row - 1, px + a + w + 2, row - 1), false);
     }
 }
 
@@ -185,7 +196,7 @@ fn edges(c: &mut Canvas, w: &World, (x, y, z): (usize, usize, usize), px: i32, p
     if n {
         c.fill((px, py, px + 15, py + 1), true);
         for k in 0..4 {
-            let a = px + k * 4 + (hash(x, y, k as usize) % 2) as i32;
+            let a = px + k * 4 + (hash(x % ACROSS, y % DOWN, k as usize) % 2) as i32;
             c.fill((a, py + 2, a, py + 4), true);
         }
     }
@@ -232,11 +243,11 @@ fn ground(c: &mut Canvas, w: &World, at: (usize, usize, usize), px: i32, py: i32
         }
         Tile::Wall => return wall(c, px, py),
         Tile::Water => return water(c, x, y, px, py),
-        Tile::Grass => return grass(c, w.season, x * 7 + y * 5, px, py),
+        Tile::Grass => return grass(c, w.season, x % ACROSS * 7 + y * 5, px, py),
         Tile::Tree => {
             return c.put(if w.season == Season::Winter { &art::TREE_SNOW } else { &art::TREE }, px, py);
         }
-        Tile::Cave => cave(c, hash(x, y, z), px, py),
+        Tile::Cave => cave(c, hash(x % ACROSS, y, z), px, py),
         Tile::Road => {
             c.fill((px, py + 7, px + 15, py + 7), true);
             c.fill((px, py + 15, px + 15, py + 15), true);
@@ -443,6 +454,7 @@ mod tests {
 
     #[test]
     fn the_window_follows_in_leaps_and_never_loses_the_cursor() {
+        assert_eq!((follow(20, 0, 20, MAP_W), follow(27, 0, 26, MAP_H)), (ACROSS, DOWN));
         for view in [1usize, 5, 20, 26, 40] {
             let mut o = 0;
             let mut since = 99;

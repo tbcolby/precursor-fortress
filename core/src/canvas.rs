@@ -128,24 +128,35 @@ impl Canvas {
 
     /// The dark parts as rectangles, equal rows stacked. They are handed over one at a time, so no
     /// list of them has to fit into memory.
-    pub fn dark(&self, mut out: impl FnMut(Rect)) {
+    pub fn dark(&self, out: impl FnMut(Rect)) { self.runs(|i| self.bits[i], out); }
+
+    /// What has to be painted to turn the picture `old`, of the same size, into this one: first
+    /// what gets light, then what gets dark.
+    pub fn since(&self, old: &Canvas, mut out: impl FnMut(Rect, bool)) {
+        debug_assert_eq!((self.w, self.h), (old.w, old.h));
+        self.runs(|i| old.bits[i] & !self.bits[i], |r| out(r, false));
+        self.runs(|i| self.bits[i] & !old.bits[i], |r| out(r, true));
+    }
+
+    /// Every pixel that is set in the words `look` gives, as rectangles.
+    fn runs(&self, look: impl Fn(usize) -> u32, mut out: impl FnMut(Rect)) {
         // Runs that may go on in the next row, by their left edge.
         let mut open: Vec<Rect> = Vec::with_capacity(64);
         let mut next: Vec<Rect> = Vec::with_capacity(64);
         for y in 0..self.h {
-            let row = &self.bits[y as usize * self.stride..][..self.stride];
+            let row = y as usize * self.stride;
             let seek = |x: i32, flip: u32| {
                 let mut i = x as usize / 32;
                 if x >= self.w {
                     return self.w;
                 }
-                let mut v = (row[i] ^ flip) & (!0 << (x % 32));
+                let mut v = (look(row + i) ^ flip) & (!0 << (x % 32));
                 while v == 0 {
                     i += 1;
                     if i >= self.stride {
                         return self.w;
                     }
-                    v = row[i] ^ flip;
+                    v = look(row + i) ^ flip;
                 }
                 (i as i32 * 32 + v.trailing_zeros() as i32).min(self.w)
             };
@@ -215,6 +226,16 @@ mod tests {
             assert!(a == b);
             let dark = (0..a.h).flat_map(|y| (0..a.w).map(move |x| (x, y))).filter(|p| a.get(p.0, p.1)).count();
             assert_eq!(area as usize, dark, "no pixel twice");
+            // From any other picture to this one.
+            let mut c = Canvas::new(a.w, a.h);
+            for _ in 0..dice(30) {
+                let (x, y) = (dice(110) - 18, dice(60) - 18);
+                c.fill((x, y, x + dice(40), y + dice(20)), dice(3) > 0);
+            }
+            let old = c.clone();
+            a.since(&old, |r, dark| c.fill(r, dark));
+            assert!(a == c);
+            a.since(&c, |r, _| panic!("{r:?} for nothing"));
         }
     }
 

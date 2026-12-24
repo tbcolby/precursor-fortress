@@ -7,7 +7,7 @@ use fortress_core::*;
 fn open(name: &str) -> (Saved, World) {
     let path = format!("{}/tests/saves/{name}.json", env!("CARGO_MANIFEST_DIR"));
     let s: Saved = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-    let w = World::from_saved(&s).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+    let w = World::from_saved(s.clone()).unwrap_or_else(|e| panic!("{name}: {e:?}"));
     (s, w)
 }
 
@@ -61,7 +61,7 @@ fn a_fortress_from_0_2_goes_on_and_down() {
         assert!(w.deepest() >= 1, "{name}");
         check_known(&w);
         let text = serde_json::to_string(&w.to_saved()).unwrap();
-        assert_eq!(World::from_saved(&serde_json::from_str(&text).unwrap()).unwrap(), w);
+        assert_eq!(World::from_saved(serde_json::from_str(&text).unwrap()).unwrap(), w);
     }
 }
 
@@ -88,7 +88,7 @@ fn a_damaged_save_is_refused_and_never_panics() {
             b[i] = b" 0129\"[]{},:^Xyn-"[d.below(17)];
         }
         if let Ok(s) = serde_json::from_slice::<Saved>(&b) {
-            if let Ok(mut w) = World::from_saved(&s) {
+            if let Ok(mut w) = World::from_saved(s) {
                 opened += 1;
                 for _ in 0..40 {
                     w.step();

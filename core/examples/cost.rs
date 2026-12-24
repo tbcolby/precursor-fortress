@@ -78,5 +78,5 @@ fn main() {
     if let Some(to) = std::env::args().nth(1) {
         std::fs::write(to, &text).unwrap();
     }
-    peak("loading", || World::from_saved(&serde_json::from_slice::<Saved>(&text).unwrap()).unwrap());
+    peak("loading", || World::from_saved(serde_json::from_slice::<Saved>(&text).unwrap()).unwrap());
 }

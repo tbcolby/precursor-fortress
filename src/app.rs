@@ -3,9 +3,9 @@
 
 use fortress_core::mind::PETS;
 use fortress_core::tale::{Tale, QUIRKS};
-use fortress_core::world::{Legend, Saved};
+use fortress_core::world::Legend;
 use fortress_core::art;
-use fortress_core::canvas::{Canvas, Sprite};
+use fortress_core::canvas::{Canvas, Rect, Sprite};
 use fortress_core::deep::stone;
 use fortress_core::draw::{self, View};
 use fortress_core::{build_cost, cell, Designation, Job, Tile, World, GOALS, LEVELS, MAP_H, MAP_W, MAX_DWARVES};
@@ -30,9 +30,9 @@ const BUILD_OPTIONS: [Tile; 7] =
 /// What F steps through: the name, milliseconds between two beats, turns of the world in a beat.
 const SPEEDS: [(&str, usize, u32); 3] = [("", 1000, 1), ("x4", 250, 1), ("x12", 250, 3)];
 
-/// The picture changes from one level to the next at most this often, held key or not: nothing
-/// large may go from dark to light and back more than three times a second.
-const LEVEL_MS: u64 = 170;
+/// The map moves to another level or half a window on at most this often, held key or not: nothing
+/// large may go from dark to light and back more than three times a second. This makes it two.
+const MOVE_MS: u64 = 260;
 
 /// How long a line about your last key stays before the news comes back.
 const STATUS_MS: usize = 5000;
@@ -72,10 +72,14 @@ pub struct App {
     cz: usize,
     /// One corner of a block to dig, while the other is being chosen.
     corner: Option<(usize, usize)>,
-    /// The map as it is drawn, kept so that it needn't be made anew for each picture.
+    /// The map as it is on the screen, while `map_up`.
     canvas: Canvas,
+    /// The screen shows the map page, so only what has changed needs drawing.
+    map_up: bool,
+    /// The level that is on it.
+    map_z: usize,
     tt: ticktimer_server::Ticktimer,
-    level_at: u64,
+    moved_at: u64,
     help_page: usize,
     origin: (usize, usize),
     dwarf: usize,
@@ -126,8 +130,10 @@ impl App {
             cz: 0,
             corner: None,
             canvas: Canvas::new(1, 1),
+            map_up: false,
+            map_z: 0,
             tt: ticktimer_server::Ticktimer::new().expect("couldn't connect to ticktimer"),
-            level_at: 0,
+            moved_at: 0,
             help_page: 0,
             origin: (0, 0),
             dwarf: 0,
@@ -168,8 +174,9 @@ impl App {
                 None
             }
         };
-        match self.store.load::<Saved>(STATE_KEY) {
-            Ok(Some(s)) => match World::from_saved(&s) {
+        self.world.tidy();
+        match self.store.read_bytes(STATE_KEY) {
+            Ok(Some(b)) => match World::from_bytes(b) {
                 Ok(w) => {
                     self.last_save_tick = w.tick;
                     self.in_legends = w.is_over();
@@ -200,8 +207,13 @@ impl App {
         if !self.dirty || self.read_only {
             return;
         }
+        // Room for the fortress as text, twice: the store writes a spare first. The picture is made
+        // anew afterwards.
         self.world.tidy();
-        match self.store.save(STATE_KEY, &self.world.to_saved()) {
+        self.canvas = Canvas::new(1, 1);
+        self.map_up = false;
+        let bytes = self.world.to_bytes().map_err(|e| std::io::Error::other(e.to_string()));
+        match bytes.and_then(|b| self.store.write_bytes(STATE_KEY, &b)) {
             Ok(()) => {
                 self.dirty = false;
                 self.last_save_tick = self.world.tick;
@@ -269,6 +281,7 @@ impl App {
 
     pub fn on_foreground(&mut self) {
         self.screen.refresh_size();
+        self.map_up = false;
         self.draw();
     }
 
@@ -446,18 +459,18 @@ impl App {
             self.status = "This is the top.".into();
             return;
         }
-        let since = self.tt.elapsed_ms().saturating_sub(self.level_at);
-        if since < LEVEL_MS {
-            // A page can't wait, so there a key that comes too soon doesn't count.
-            if cfg!(target_family = "wasm") {
-                return;
-            }
-            self.tt.sleep_ms((LEVEL_MS - since) as usize).ok();
+        if self.too_soon() {
+            return;
         }
-        self.level_at = self.tt.elapsed_ms();
         self.cz = to;
         self.corner = None;
         self.status = if to == 0 { "The hill.".into() } else { format!("Level {to}: {}.", stone(to)) };
+    }
+
+    /// The picture has just moved. The device waits when it draws (see [`draw_map`](Self::draw_map)),
+    /// but a page can't wait, so there a key that comes too soon doesn't count.
+    fn too_soon(&self) -> bool {
+        cfg!(target_family = "wasm") && self.tt.elapsed_ms().saturating_sub(self.moved_at) < MOVE_MS
     }
 
     /// From one dwarf to the next, wherever they are.
@@ -466,6 +479,9 @@ impl App {
         let n = w.dwarves.len();
         let i = w.who(self.here()).map_or(self.dwarf, |i| i + 1) % n.max(1);
         let Some(d) = w.dwarves.get(i) else { return };
+        if self.too_soon() {
+            return;
+        }
         self.dwarf = i;
         (self.cx, self.cy, self.cz) = (d.x as usize, d.y as usize, d.z as usize);
         self.corner = None;
@@ -645,7 +661,12 @@ impl App {
     // ---- drawing ----
 
     pub fn draw(&mut self) {
-        self.screen.clear();
+        let map = self.page == Page::Map && !self.world.is_over();
+        // A web page may have wiped the picture itself.
+        self.map_up &= map && !cfg!(target_family = "wasm");
+        if !map {
+            self.screen.clear();
+        }
         if self.world.is_over() && !matches!(self.page, Page::Log | Page::News) {
             self.draw_fallen();
         } else {
@@ -822,6 +843,40 @@ impl App {
     fn draw_map(&mut self) {
         let s = &self.screen;
         let w = &self.world;
+        let lh = s.line_height(GlyphStyle::Small) - 3;
+        let ((_, top), (_, bottom)) = s.content_area();
+        let (y, bottom) = (top as isize + 3 * lh, bottom as isize + 2);
+
+        // The picture first: it is many small pieces, and text costs each of them a little.
+        let (width, height) = (s.size().x as i32, (bottom - y) as i32);
+        let height = height - height % draw::TILE;
+        let (cols, rows) = draw::fits(width, height);
+        let origin = (draw::follow(self.cx, self.origin.0, cols, MAP_W), draw::follow(self.cy, self.origin.1, rows, MAP_H));
+        let view = View { z: self.cz, origin, cursor: (self.cx, self.cy), corner: self.corner };
+        let mut new = Canvas::new(width, height);
+        draw::map(&mut new, w, &view);
+        let same = self.map_up && self.canvas.h == height;
+        let still = same && (self.origin, self.map_z) == (origin, self.cz);
+        if same && !still {
+            // Nothing large may flash.
+            let since = self.tt.elapsed_ms().saturating_sub(self.moved_at);
+            if since < MOVE_MS && !cfg!(target_family = "wasm") {
+                self.tt.sleep_ms((MOVE_MS - since) as usize).ok();
+            }
+            self.moved_at = self.tt.elapsed_ms();
+        }
+        let fill = |(x0, y0, x1, y1): Rect, dark| {
+            let color = if dark { PixelColor::Dark } else { PixelColor::Light };
+            s.fill(Point::new(x0 as isize, y + y0 as isize), Point::new(x1 as isize, y + y1 as isize), color)
+        };
+        if still {
+            new.since(&self.canvas, fill);
+        } else {
+            s.clear();
+            new.dark(|r| fill(r, true));
+        }
+        (self.canvas, self.origin, self.map_z, self.map_up) = (new, origin, self.cz, true);
+
         let run = match (self.paused, SPEEDS[self.speed].0) {
             (true, _) => " · paused".to_string(),
             (_, "") => String::new(),
@@ -830,11 +885,10 @@ impl App {
         let mut y = s.header(&format!("{} · {} {}, year {}{}", w.name(), w.season.name(), w.day, w.year, run)) - 2;
         let level = if self.cz == 0 { "The hill".to_string() } else { format!("Level {}", self.cz) };
         s.text_right(Point::new(s.size().x - 5, 4), 60, GlyphStyle::Regular, &level);
-        let bottom = s.footer(&self.hint()) + 2;
+        s.footer(&self.hint());
 
         // The stores, each with its sign.
         let r = &w.resources;
-        let lh = s.line_height(GlyphStyle::Small) - 3;
         let each = s.size().x / 7;
         for (k, (n, sign)) in [r.stone, r.wood, r.food, r.drinks, r.ore, r.metal, r.gems].into_iter().zip(&art::STORES).enumerate() {
             let x = 4 + k as isize * each;
@@ -852,20 +906,6 @@ impl App {
         };
         line(&w.goal().map_or(format!("Score {} · every goal met", w.fortress_score()), |g| format!("Score {} · {}", w.fortress_score(), g.text)));
         line(if self.status.is_empty() { w.messages().back().map_or("", |m| m.as_str()) } else { &self.status });
-        y += 2;
-
-        let (width, height) = (s.size().x as i32, (bottom - y) as i32);
-        let height = height - height % draw::TILE;
-        if (self.canvas.w, self.canvas.h) != (width, height) {
-            self.canvas = Canvas::new(width, height);
-        }
-        let (cols, rows) = draw::fits(width, height);
-        self.origin = (draw::follow(self.cx, self.origin.0, cols, MAP_W), draw::follow(self.cy, self.origin.1, rows, MAP_H));
-        let view = View { z: self.cz, origin: self.origin, cursor: (self.cx, self.cy), corner: self.corner };
-        draw::map(&mut self.canvas, w, &view);
-        self.canvas.dark(|(x0, y0, x1, y1)| {
-            s.fill(Point::new(x0 as isize, y + y0 as isize), Point::new(x1 as isize, y + y1 as isize), PixelColor::Dark)
-        });
     }
 
     /// What is under the cursor, and what can be done about it.

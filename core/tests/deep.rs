@@ -29,7 +29,7 @@ fn play(seed: u32, turns: u32) -> World {
         }
     }
     check(&w);
-    assert_eq!(World::from_saved(&w.to_saved()).expect("it can be opened again"), w, "seed {seed}");
+    assert_eq!(World::from_saved(w.to_saved()).expect("it can be opened again"), w, "seed {seed}");
     w
 }
 
@@ -87,7 +87,7 @@ fn a_game_can_be_played_again_and_stopped_anywhere() {
         let a = play(seed, 500);
         assert_eq!(a, play(seed, 500), "seed {seed}");
         let text = serde_json::to_string(&a.to_saved()).unwrap();
-        let mut b = World::from_saved(&serde_json::from_str(&text).unwrap()).unwrap();
+        let mut b = World::from_saved(serde_json::from_str(&text).unwrap()).unwrap();
         assert_eq!(a, b, "seed {seed}");
         let mut a = a;
         let (mut c, mut d) = (Dice(seed), Dice(seed));

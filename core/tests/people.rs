@@ -103,7 +103,7 @@ fn play_at_random(seeds: std::ops::Range<u32>) {
             }
         }
         check(&w);
-        let back = World::from_saved(&serde_json::from_str(&serde_json::to_string(&w.to_saved()).unwrap()).unwrap()).unwrap();
+        let back = World::from_saved(serde_json::from_str(&serde_json::to_string(&w.to_saved()).unwrap()).unwrap()).unwrap();
         let json = |w: &World| serde_json::to_string(&w.to_saved()).unwrap();
         assert_eq!(json(&back), json(&w));
         assert_eq!(back, w);
@@ -169,7 +169,7 @@ fn sickbed(seed: u32, warmth: i8) -> World {
         d.mind.fear = None;
     }
     s.stairs = vec![cell(20, 26, 0) as u16];
-    World::from_saved(&s).unwrap()
+    World::from_saved(s).unwrap()
 }
 
 #[test]
@@ -211,7 +211,7 @@ fn somebody_dies_and_is_missed() {
         (s.dwarves[0].health, s.dwarves[0].hunger) = (3, 100);
         s.resources.food = 0;
         s.dwarves[6].job = Job::Idle;
-        let mut w = World::from_saved(&s).unwrap();
+        let mut w = World::from_saved(s).unwrap();
         for _ in 0..5 {
             w.step();
         }
@@ -244,7 +244,7 @@ fn who_fears_the_deep_goes_last_but_goes_and_gets_over_it() {
         s.bonds.clear();
         s.dwarves[0].job = Job::Mining;
         s.dwarves[0].mind.fear = Some(Fear::Deep);
-        let mut w = World::from_saved(&s).unwrap();
+        let mut w = World::from_saved(s).unwrap();
         for z in 0..4 {
             w.order_stairs(cell(20 + z % 2, 26, z));
             for _ in 0..400 {
@@ -262,7 +262,7 @@ fn who_fears_the_deep_goes_last_but_goes_and_gets_over_it() {
         if w.tile(cell(20, 26, 4)) != Tile::Stairs {
             continue;
         }
-        let mut w = World::from_saved(&s).unwrap();
+        let mut w = World::from_saved(s).unwrap();
         for x in 17..20 {
             w.order_dig(cell(x, 26, 4));
         }
@@ -290,7 +290,7 @@ fn people_who_do_not_speak_quarrel_when_they_meet_but_not_all_day() {
     for seed in 0..20 {
         let mut s = quiet(seed).to_saved();
         s.bonds = vec![Bond { a: 0, b: 1, warmth: -70, why: Why::Chair, n: 0, mended: false }];
-        let mut w = World::from_saved(&s).unwrap();
+        let mut w = World::from_saved(s).unwrap();
         for _ in 0..1_200 {
             let old = w.dwarves[0].mind.cross;
             w.step();
