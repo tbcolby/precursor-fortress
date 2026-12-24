@@ -28,8 +28,8 @@ pub struct Finder {
     from: Vec<u8>,
     now: Vec<u16>,
     next: Vec<u16>,
-    /// Who looked for work in vain, and how things stood then.
-    pub(crate) vain: Vec<(u8, u32)>,
+    /// Who looked for work in vain, how many changes there had been, and what others were digging.
+    pub(crate) vain: Vec<(u8, u32, Vec<u16>)>,
     /// Goes up when the map or the orders change.
     pub(crate) changes: u32,
 }

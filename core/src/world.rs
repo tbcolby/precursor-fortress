@@ -1388,8 +1388,7 @@ impl World {
         }
         // Nothing has changed since this one last looked in vain: it would be in vain again. Only
         // saves the work, so it is not in the save.
-        let state = taken.iter().fold(self.finder.changes, |h, p| (h ^ *p as u32).wrapping_mul(0x0100_0193));
-        let vain = (self.dwarves[i].name, state);
+        let vain = (self.dwarves[i].name, self.finder.changes, taken.clone());
         if self.searches > 0 && self.finder.vain.contains(&vain) {
             self.searches -= 1;
             return false;
