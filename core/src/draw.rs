@@ -338,7 +338,10 @@ pub fn map(c: &mut Canvas, w: &World, v: &View) {
         let (u, t) = (x.checked_sub(v.origin.0)?, y.checked_sub(v.origin.1)?);
         (u < cols && t < rows).then_some((u as i32 * TILE, t as i32 * TILE))
     };
-    for y in v.origin.1..(v.origin.1 + rows).min(MAP_H) {
+    // Only what is in this strip, if it is one.
+    let (top, end) = c.rows();
+    let (first, last) = ((top / TILE) as usize, (end + TILE - 1) as usize / TILE as usize);
+    for y in v.origin.1 + first..(v.origin.1 + rows.min(last)).min(MAP_H) {
         for x in v.origin.0..(v.origin.0 + cols).min(MAP_W) {
             let (px, py) = spot(x, y).unwrap_or_default();
             let i = cell(x, y, v.z);
@@ -504,6 +507,30 @@ mod tests {
                 assert!(other != &s || matches!((*o, t), (Tile::Grass, Tile::Floor)), "{o:?} looks like {t:?}");
             }
             seen.push((t, s));
+        }
+    }
+
+    #[test]
+    fn the_map_in_strips_is_the_same_map() {
+        let mut w = World::new(5);
+        for x in 10..30 {
+            w.order_dig(cell(x, 20, 0));
+        }
+        for _ in 0..300 {
+            w.step();
+        }
+        for (k, corner) in [(0, None), (3, Some((12, 9))), (9, None)] {
+            let v = View { z: 0, origin: (k, k / 3), cursor: (k + 4, k + 7), corner };
+            let mut whole = Canvas::new(336, 410);
+            map(&mut whole, &w, &v);
+            let (mut all, mut strip) = (Canvas::new(336, 410), Canvas::strip(336, 410, 4 * TILE));
+            let mut top = 0;
+            while strip.slide(top) {
+                map(&mut strip, &w, &v);
+                all.take(&strip);
+                top += 4 * TILE;
+            }
+            assert!(all == whole);
         }
     }
 

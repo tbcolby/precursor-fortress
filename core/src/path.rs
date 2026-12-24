@@ -33,8 +33,8 @@ pub(crate) struct Vain {
 /// Room to search in, kept between searches. It is no part of the fortress.
 #[derive(Default)]
 pub struct Finder {
-    /// For each cell, in the low half: 0 not seen, 1 + the way it was reached by, START or SHUT.
-    /// In the high half: which edges of the map it lies at.
+    /// Half a byte for each cell: 0 not seen, 1 + the way it was reached by, START or SHUT. Taken
+    /// once and then kept: big pieces that come and go leave holes in the memory.
     from: Vec<u8>,
     now: Vec<u16>,
     next: Vec<u16>,
@@ -51,7 +51,29 @@ pub struct Finder {
 const START: u8 = 9;
 const SHUT: u8 = 15;
 /// West, east, north and south edge, in the order of [`WAYS`].
-const EDGES: [u8; 4] = [16, 32, 64, 128];
+const EDGES: [u8; 4] = [1, 2, 4, 8];
+/// Which edges of the map each cell of a level lies at.
+static EDGE: [u8; LEVEL] = {
+    let mut e = [0; LEVEL];
+    let mut i = 0;
+    while i < LEVEL {
+        let (x, y) = (i % MAP_W, i / MAP_W);
+        if x == 0 {
+            e[i] |= EDGES[0];
+        }
+        if x == MAP_W - 1 {
+            e[i] |= EDGES[1];
+        }
+        if y == 0 {
+            e[i] |= EDGES[2];
+        }
+        if y == MAP_H - 1 {
+            e[i] |= EDGES[3];
+        }
+        i += 1;
+    }
+    e
+};
 /// What to add for each way.
 const BY: [isize; 6] = [-1, 1, -(MAP_W as isize), MAP_W as isize, -(LEVEL as isize), LEVEL as isize];
 
@@ -70,24 +92,19 @@ impl Finder {
     /// Whether the last search was so long that there should be no other in the same turn.
     pub(crate) fn was_long(&self) -> bool { self.looked > 2_500 }
 
-    /// Give back the room, but keep what is known about searches in vain.
-    pub(crate) fn rest(&mut self) { (self.from, self.now, self.next) = Default::default(); }
-
-    /// Which cells of a level can be walked, and where it ends. Done when a search first gets there.
+    /// Which cells of a level can be walked. Done when a search first gets there.
     fn chart(&mut self, map: &[Tile], z: usize) {
         let at = z * LEVEL;
-        for (f, t) in self.from[at..at + LEVEL].iter_mut().zip(&map[at..at + LEVEL]) {
-            *f = if t.walkable() && !(self.stranger && *t == Tile::Gate) { 0 } else { SHUT };
-        }
-        for y in 0..MAP_H {
-            self.from[at + idx(0, y)] |= EDGES[0];
-            self.from[at + idx(MAP_W - 1, y)] |= EDGES[1];
-        }
-        for x in 0..MAP_W {
-            self.from[at + x] |= EDGES[2];
-            self.from[at + idx(x, MAP_H - 1)] |= EDGES[3];
+        let shut = |t: Tile| if t.walkable() && !(self.stranger && t == Tile::Gate) { 0 } else { SHUT };
+        for (f, t) in self.from[at / 2..(at + LEVEL) / 2].iter_mut().zip(map[at..at + LEVEL].chunks_exact(2)) {
+            *f = shut(t[0]) | shut(t[1]) << 4;
         }
     }
+
+    fn how(&self, at: usize) -> u8 { self.from[at / 2] >> (at % 2 * 4) & 15 }
+
+    /// Only for a cell nobody has been to.
+    fn reach(&mut self, at: usize, how: u8) { self.from[at / 2] |= how << (at % 2 * 4); }
 
     /// The shortest way from `start` to a cell that is a `goal`, breadth first over cells that
     /// can be walked. The last letter is the first step. Empty if already there.
@@ -96,29 +113,34 @@ impl Finder {
         if goal(start) {
             return Some(String::new());
         }
-        self.from.resize(CELLS, 0);
+        if self.from.is_empty() {
+            self.from = vec![0; CELLS / 2];
+            self.now.reserve(512);
+            self.next.reserve(512);
+        }
         self.now.clear();
         self.next.clear();
         let mut charted = [false; LEVELS];
         let z = start / LEVEL;
         self.chart(map, z);
         charted[z] = true;
-        self.from[start] = self.from[start] & 0xF0 | START;
+        self.from[start / 2] &= !(15 << (start % 2 * 4));
+        self.reach(start, START);
         self.now.push(start as u16);
         while !self.now.is_empty() {
             self.looked += self.now.len();
             for k in 0..self.now.len() {
                 let at = self.now[k] as usize;
-                let edges = self.from[at];
+                let edges = EDGE[at % LEVEL];
                 for (n, by) in BY[..4].iter().enumerate() {
                     if edges & EDGES[n] != 0 {
                         continue;
                     }
                     let to = at.wrapping_add_signed(*by);
-                    if self.from[to] & 15 != 0 {
+                    if self.how(to) != 0 {
                         continue;
                     }
-                    self.from[to] |= n as u8 + 1;
+                    self.reach(to, n as u8 + 1);
                     if goal(to) {
                         return Some(self.back(to));
                     }
@@ -132,10 +154,10 @@ impl Finder {
                             self.chart(map, z);
                             charted[z] = true;
                         }
-                        if self.from[to] & 15 != 0 {
+                        if self.how(to) != 0 {
                             continue;
                         }
-                        self.from[to] |= n + 1;
+                        self.reach(to, n + 1);
                         if goal(to) {
                             return Some(self.back(to));
                         }
@@ -149,17 +171,19 @@ impl Finder {
         None
     }
 
-    fn back(&self, mut at: usize) -> String {
+    fn back(&self, end: usize) -> String {
         const BACK: [u8; 6] = *b"ewsndu";
-        let mut route = String::new();
-        while self.from[at] & 15 != START {
-            let n = (self.from[at] & 15) as usize - 1;
-            route.push(WAYS[n] as char);
-            match step(at, BACK[n]) {
-                Some(b) => at = b,
-                None => break,
-            }
-        }
+        let steps = || {
+            let mut at = end;
+            std::iter::from_fn(move || {
+                let n = Some(self.how(at)).filter(|n| (1..=6).contains(n))? as usize - 1;
+                at = step(at, BACK[n])?;
+                Some(WAYS[n] as char)
+            })
+        };
+        // Exactly as much room as it takes: it is kept for as long as somebody walks.
+        let mut route = String::with_capacity(steps().count());
+        route.extend(steps());
         route
     }
 }

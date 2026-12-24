@@ -140,10 +140,14 @@ fn a_fortress_since_0_4_opens_exactly_as_it_was() {
         let path = format!("{}/tests/saves/{name}.json", env!("CARGO_MANIFEST_DIR"));
         let old: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
         let (_, mut w) = open(name);
-        kept(&old, &serde_json::from_slice(&w.to_bytes().unwrap()).unwrap(), "");
+        kept(&old, &serde_json::to_value(w.to_saved()).unwrap(), "");
         for _ in 0..3_000 {
             w.step();
         }
         check(&w);
+        // As it is stored, and back.
+        let b = w.to_bytes().unwrap();
+        assert!(b.len() < 20 * 1024, "{} bytes", b.len());
+        assert_eq!(World::from_bytes(b).unwrap(), w);
     }
 }

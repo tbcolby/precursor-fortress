@@ -10,6 +10,7 @@
 use crate::deep;
 use crate::life::{Creature, Kind, Wet, MAX_WET};
 use crate::mind::{self, Bond, Fear, Grave, Mind, Want, What};
+use crate::pack::{Packer, Unpacker};
 use crate::path::{step, Finder, Vain};
 use crate::tale::{self, Pending, TALES};
 use crate::tile::Tile;
@@ -778,12 +779,13 @@ fn unpack(s: &str, len: usize) -> Option<Vec<u8>> {
 }
 
 impl World {
-    /// A new fortress. `seed` should come from the TRNG.
-    pub fn new(seed: u32) -> Self {
+    /// No fortress at all, only the place for one: it holds next to no memory while another is
+    /// being loaded. Nobody lives there and nothing happens.
+    pub fn nowhere(seed: u32) -> Self {
         let s = seed ^ 0x9E37_79B9;
-        let mut w = World {
-            map: vec![Tile::Rock; CELLS],
-            flags: vec![0; CELLS],
+        World {
+            map: Vec::new(),
+            flags: Vec::new(),
             counts: [0; Tile::ALL.len()],
             orders: Vec::new(),
             creatures: Vec::new(),
@@ -828,7 +830,16 @@ impl World {
             band: Band::default(),
             fray: None,
             smiths: Vec::new(),
-        };
+        }
+    }
+
+    pub fn is_nowhere(&self) -> bool { self.map.is_empty() }
+
+    /// A new fortress. `seed` should come from the TRNG.
+    pub fn new(seed: u32) -> Self {
+        let mut w = World::nowhere(seed);
+        w.map = vec![Tile::Rock; CELLS];
+        w.flags = vec![0; CELLS];
         for _ in 0..8 {
             w.rand();
         }
@@ -2232,35 +2243,26 @@ impl World {
 
     // ---- save / restore ----
 
-    /// Give back the room searches need, before something else needs it.
-    pub fn tidy(&mut self) { self.finder.rest(); }
-
-    /// The whole fortress as it is stored, in a block of exactly the size it takes. It is written
-    /// straight from the world: a copy of it all would not fit beside it.
+    /// The whole fortress as it is stored (see [`pack`](crate::pack)). It is written straight from the
+    /// world: a copy of it all would not fit beside it.
     pub fn to_bytes(&self) -> serde_json::Result<Vec<u8>> {
-        struct Count(usize);
-        impl std::io::Write for Count {
-            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
-                self.0 += b.len();
-                Ok(b.len())
-            }
-            fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
-        }
-        let mut n = Count(0);
-        serde_json::to_writer(&mut n, &Stored(self))?;
-        let mut out = Vec::with_capacity(n.0);
-        serde_json::to_writer(&mut out, &Stored(self))?;
-        Ok(out)
+        let mut p = Packer::new();
+        serde_json::to_writer(&mut p, &Stored(self))?;
+        Ok(p.finish())
     }
 
-    /// The same as [`to_bytes`](Self::to_bytes), taken apart.
-    pub fn to_saved(&self) -> Saved { self.to_bytes().and_then(|b| serde_json::from_slice(&b)).expect("what was just written can be read") }
+    /// The same, taken apart.
+    pub fn to_saved(&self) -> Saved { serde_json::to_vec(&Stored(self)).and_then(|b| serde_json::from_slice(&b)).expect("what was just written can be read") }
 
+    /// Whatever any release has stored: before 0.8 it was the plain text.
     pub fn from_bytes(b: Vec<u8>) -> Result<World, LoadError> {
-        let s = serde_json::from_slice(&b).map_err(|_| LoadError::Corrupt);
+        let s = match Unpacker::new(&b) {
+            Some(u) => serde_json::from_reader(u),
+            None => serde_json::from_slice(&b),
+        };
         // Not both at once.
         drop(b);
-        World::from_saved(s?)
+        World::from_saved(s.map_err(|_| LoadError::Corrupt)?)
     }
 
     /// Validate and load. Anything out of range is `Corrupt`; nothing is clamped

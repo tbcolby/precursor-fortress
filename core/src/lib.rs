@@ -6,6 +6,7 @@ pub mod deep;
 pub mod draw;
 pub mod life;
 pub mod mind;
+pub mod pack;
 pub mod path;
 pub mod tale;
 pub mod tile;

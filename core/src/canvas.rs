@@ -54,19 +54,44 @@ pub struct Canvas {
     pub w: i32,
     pub h: i32,
     stride: usize,
+    /// The rows that are kept, from the first to the one after the last. What is painted outside
+    /// them is lost.
+    top: i32,
+    end: i32,
     bits: Vec<u32>,
 }
 
 impl Canvas {
     pub fn new(w: i32, h: i32) -> Self {
         let stride = (w.max(1) as usize).div_ceil(32);
-        Self { w, h, stride, bits: vec![0; stride * h.max(0) as usize] }
+        Self { w, h, stride, top: 0, end: h, bits: vec![0; stride * h.max(0) as usize] }
+    }
+
+    /// A strip of a picture of this size, `rows` high. [`slide`](Self::slide) says which.
+    pub fn strip(w: i32, h: i32, rows: i32) -> Self { Self { h, ..Self::new(w, rows.min(h)) } }
+
+    /// Go on with an empty strip further down. False if that is below the picture.
+    pub fn slide(&mut self, top: i32) -> bool {
+        self.clear();
+        let rows = (self.bits.len() / self.stride) as i32;
+        (self.top, self.end) = (top, (top + rows).min(self.h));
+        top < self.h
+    }
+
+    /// The first row that is kept, and the one after the last.
+    pub fn rows(&self) -> (i32, i32) { (self.top, self.end) }
+
+    /// Take over the rows of a strip.
+    pub fn take(&mut self, strip: &Canvas) {
+        let n = (strip.end - strip.top).max(0) as usize * self.stride;
+        let at = (strip.top - self.top) as usize * self.stride;
+        self.bits[at..at + n].copy_from_slice(&strip.bits[..n]);
     }
 
     pub fn clear(&mut self) { self.bits.fill(0); }
 
     pub fn get(&self, x: i32, y: i32) -> bool {
-        x >= 0 && y >= 0 && x < self.w && y < self.h && self.bits[y as usize * self.stride + x as usize / 32] >> (x % 32) & 1 == 1
+        x >= 0 && y >= self.top && x < self.w && y < self.end && self.bits[(y - self.top) as usize * self.stride + x as usize / 32] >> (x % 32) & 1 == 1
     }
 
     pub fn fill(&mut self, (x0, y0, x1, y1): Rect, dark: bool) {
@@ -74,8 +99,8 @@ impl Canvas {
         if x0 > x1 {
             return;
         }
-        for y in y0.max(0)..=y1.min(self.h - 1) {
-            let row = y as usize * self.stride;
+        for y in y0.max(self.top)..=y1.min(self.end - 1) {
+            let row = (y - self.top) as usize * self.stride;
             for i in x0 as usize / 32..=x1 as usize / 32 {
                 let mut m = !0u32;
                 if i == x0 as usize / 32 {
@@ -101,6 +126,9 @@ impl Canvas {
     }
 
     pub fn put(&mut self, s: &Sprite, x: i32, y: i32) {
+        if y + 16 <= self.top || y >= self.end {
+            return;
+        }
         for r in 0..16 {
             self.row(x, y + r, s.ink[r as usize], s.mask[r as usize]);
         }
@@ -108,10 +136,10 @@ impl Canvas {
 
     /// Sixteen pixels of one row, `ink` where `mask` is set.
     pub fn row(&mut self, x: i32, y: i32, ink: u16, mask: u16) {
-        if y < 0 || y >= self.h || mask == 0 || x <= -16 || x >= self.w {
+        if y < self.top || y >= self.end || mask == 0 || x <= -16 || x >= self.w {
             return;
         }
-        let row = y as usize * self.stride;
+        let row = (y - self.top) as usize * self.stride;
         // Nothing to the right of the picture, or to the left.
         let mask = if x + 16 > self.w { mask & (0xFFFF >> (x + 16 - self.w)) } else { mask };
         if x < 0 {
@@ -130,12 +158,13 @@ impl Canvas {
     /// list of them has to fit into memory.
     pub fn dark(&self, out: impl FnMut(Rect)) { self.runs(|i| self.bits[i], out); }
 
-    /// What has to be painted to turn the picture `old`, of the same size, into this one: first
-    /// what gets light, then what gets dark.
+    /// What has to be painted to turn the picture `old`, of the same size, into this one (or into
+    /// this strip of one): first what gets light, then what gets dark.
     pub fn since(&self, old: &Canvas, mut out: impl FnMut(Rect, bool)) {
         debug_assert_eq!((self.w, self.h), (old.w, old.h));
-        self.runs(|i| old.bits[i] & !self.bits[i], |r| out(r, false));
-        self.runs(|i| self.bits[i] & !old.bits[i], |r| out(r, true));
+        let n = (self.top - old.top) as usize * self.stride;
+        self.runs(|i| old.bits[i + n] & !self.bits[i], |r| out(r, false));
+        self.runs(|i| self.bits[i] & !old.bits[i + n], |r| out(r, true));
     }
 
     /// Every pixel that is set in the words `look` gives, as rectangles.
@@ -143,8 +172,8 @@ impl Canvas {
         // Runs that may go on in the next row, by their left edge.
         let mut open: Vec<Rect> = Vec::with_capacity(64);
         let mut next: Vec<Rect> = Vec::with_capacity(64);
-        for y in 0..self.h {
-            let row = y as usize * self.stride;
+        for y in self.top..self.end {
+            let row = (y - self.top) as usize * self.stride;
             let seek = |x: i32, flip: u32| {
                 let mut i = x as usize / 32;
                 if x >= self.w {
@@ -236,6 +265,41 @@ mod tests {
             a.since(&old, |r, dark| c.fill(r, dark));
             assert!(a == c);
             a.since(&c, |r, _| panic!("{r:?} for nothing"));
+        }
+    }
+
+    #[test]
+    fn strips_make_the_same_picture() {
+        let mut n = 9u32;
+        let mut dice = |m: i32| {
+            n = n.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (n >> 8) as i32 % m
+        };
+        for _ in 0..200 {
+            let (w, h, rows) = (1 + dice(90), 1 + dice(70), 1 + dice(20));
+            let jobs: Vec<[i32; 6]> = (0..20).map(|_| [dice(3), dice(110) - 18, dice(90) - 18, dice(40), dice(30), dice(65536)]).collect();
+            let paint = |c: &mut Canvas| {
+                for j in &jobs {
+                    match j[0] {
+                        0 => c.fill((j[1], j[2], j[1] + j[3], j[2] + j[4]), j[5] % 3 > 0),
+                        1 => c.put(&Sprite { ink: [j[5] as u16; 16], mask: [!0; 16] }, j[1], j[2]),
+                        _ => c.frame((j[1], j[2], j[1] + 5 + j[3], j[2] + 5 + j[4]), 2, true),
+                    }
+                }
+            };
+            let mut whole = Canvas::new(w, h);
+            paint(&mut whole);
+            let (mut old, mut glass, mut strip) = (Canvas::new(w, h), Canvas::new(w, h), Canvas::strip(w, h, rows));
+            old.fill((3, 3, 30, 30), true);
+            glass.fill((3, 3, 30, 30), true);
+            let mut top = 0;
+            while strip.slide(top) {
+                paint(&mut strip);
+                strip.since(&old, |r, dark| glass.fill(r, dark));
+                old.take(&strip);
+                top += rows;
+            }
+            assert!(old == whole && glass == whole);
         }
     }
 

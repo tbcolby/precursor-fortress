@@ -59,6 +59,9 @@ const SPEEDS: [(&str, usize, u32); 3] = [("", 1000, 1), ("x4", 250, 1), ("x12", 
 /// large may go from dark to light and back more than three times a second. This makes it two.
 const MOVE_MS: u64 = 260;
 
+/// Rows of the map that are drawn at a time.
+const STRIP: i32 = 4 * draw::TILE;
+
 /// How long a line about your last key stays before the news comes back.
 const STATUS_MS: usize = 5000;
 
@@ -116,6 +119,8 @@ pub struct App {
     corner: Option<(usize, usize)>,
     /// The map as it is on the screen, while `map_up`.
     canvas: Canvas,
+    /// The next one is made in strips, so that there is never a second whole picture in memory.
+    strip: Canvas,
     /// The screen shows the map page, so only what has changed needs drawing.
     map_up: bool,
     /// The level that is on it.
@@ -165,7 +170,7 @@ fn fresh_seed(trng: &mut Trng) -> u32 {
 
 impl App {
     pub fn new(screen: Screen, store: Store, mut trng: Trng) -> Self {
-        let world = World::new(fresh_seed(&mut trng));
+        let world = World::nowhere(fresh_seed(&mut trng));
         let mut app = Self {
             screen,
             store,
@@ -177,6 +182,7 @@ impl App {
             cz: 0,
             corner: None,
             canvas: Canvas::new(1, 1),
+            strip: Canvas::new(1, 1),
             map_up: false,
             map_z: 0,
             tt: ticktimer_server::Ticktimer::new().expect("couldn't connect to ticktimer"),
@@ -224,9 +230,11 @@ impl App {
                 None
             }
         };
-        self.world.tidy();
         match self.store.read_bytes(STATE_KEY) {
-            Ok(Some(b)) => match World::from_bytes(b) {
+            Ok(Some(b)) => {
+                // Two fortresses at once would take too much memory.
+                self.world = World::nowhere(0);
+                match World::from_bytes(b) {
                 Ok(w) => {
                     self.last_save_tick = w.tick;
                     self.in_legends = w.is_over();
@@ -242,13 +250,18 @@ impl App {
                     self.read_only = true;
                     self.status = "Saved fortress unreadable; playing without saving".into();
                 }
-            },
+                }
+            }
             Ok(None) => {}
             Err(e) => {
                 log::error!("fortress: couldn't load: {:?}", e.kind());
                 self.read_only = true;
                 self.status = "Couldn't read saved fortress; playing without saving".into();
             }
+        }
+        if self.world.is_nowhere() {
+            self.world = World::new(fresh_seed(&mut self.trng));
+            self.page = Page::Help;
         }
         self.draw();
     }
@@ -257,11 +270,6 @@ impl App {
         if !self.dirty || self.read_only {
             return;
         }
-        // Room for the fortress as text, twice: the store writes a spare first. The picture is made
-        // anew afterwards.
-        self.world.tidy();
-        self.canvas = Canvas::new(1, 1);
-        self.map_up = false;
         let bytes = self.world.to_bytes().map_err(|e| std::io::Error::other(e.to_string()));
         match bytes.and_then(|b| self.store.write_bytes(STATE_KEY, &b)) {
             Ok(()) => {
@@ -422,6 +430,7 @@ impl App {
         self.remember_it();
         self.in_legends = false;
         let best = self.world.best;
+        self.world = World::nowhere(0);
         self.world = World::new(fresh_seed(&mut self.trng));
         self.world.best = best;
         self.dirty = true;
@@ -757,8 +766,6 @@ impl App {
     // ---- drawing ----
 
     pub fn draw(&mut self) {
-        // A picture takes as much room as a search, and never at the same time.
-        self.world.tidy();
         let map = self.page == Page::Map && !self.world.is_over();
         // A web page may have wiped the picture itself.
         self.map_up &= map && !cfg!(target_family = "wasm");
@@ -955,9 +962,13 @@ impl App {
         let (cols, rows) = draw::fits(width, height);
         let origin = (draw::follow(self.cx, self.origin.0, cols, MAP_W), draw::follow(self.cy, self.origin.1, rows, MAP_H));
         let view = View { z: self.cz, origin, cursor: (self.cx, self.cy), corner: self.corner };
-        let mut new = Canvas::new(width, height);
-        draw::map(&mut new, w, &view);
-        let same = self.map_up && self.canvas.h == height;
+        if (self.canvas.w, self.canvas.h) != (width, height) {
+            // Once, and then they stay.
+            self.canvas = Canvas::new(width, height);
+            self.strip = Canvas::strip(width, height, STRIP);
+            self.map_up = false;
+        }
+        let same = self.map_up;
         let still = same && (self.origin, self.map_z) == (origin, self.cz);
         if same && !still {
             // Nothing large may flash.
@@ -971,13 +982,21 @@ impl App {
             let color = if dark { PixelColor::Dark } else { PixelColor::Light };
             s.fill(Point::new(x0 as isize, y + y0 as isize), Point::new(x1 as isize, y + y1 as isize), color)
         };
-        if still {
-            new.since(&self.canvas, fill);
-        } else {
+        if !still {
             s.clear();
-            new.dark(|r| fill(r, true));
         }
-        (self.canvas, self.origin, self.map_z, self.map_up) = (new, origin, self.cz, true);
+        let mut row = 0;
+        while self.strip.slide(row) {
+            draw::map(&mut self.strip, w, &view);
+            if still {
+                self.strip.since(&self.canvas, fill);
+            } else {
+                self.strip.dark(|r| fill(r, true));
+            }
+            self.canvas.take(&self.strip);
+            row += STRIP;
+        }
+        (self.origin, self.map_z, self.map_up) = (origin, self.cz, true);
 
         let run = match (self.paused, SPEEDS[self.speed].0) {
             (true, _) => " · paused".to_string(),
