@@ -20,6 +20,16 @@ pub fn step(at: usize, way: u8) -> Option<usize> {
     }
 }
 
+/// A search that found nothing. As long as nothing in it changes, the next one won't either.
+#[derive(PartialEq, Eq)]
+pub(crate) struct Vain {
+    pub who: u8,
+    pub changes: u32,
+    pub taken: Vec<u16>,
+    /// Only looked near the top.
+    pub picky: bool,
+}
+
 /// Room to search in, kept between searches. It is no part of the fortress.
 #[derive(Default)]
 pub struct Finder {
@@ -28,8 +38,10 @@ pub struct Finder {
     from: Vec<u8>,
     now: Vec<u16>,
     next: Vec<u16>,
-    /// Who looked for work in vain, how many changes there had been, and what others were digging.
-    pub(crate) vain: Vec<(u8, u32, Vec<u16>)>,
+    /// Who looked for work in vain, and whether that took long.
+    pub(crate) vain: Vec<(Vain, bool)>,
+    /// Cells the last search looked at.
+    pub(crate) looked: usize,
     /// Goes up when the map or the orders change.
     pub(crate) changes: u32,
 }
@@ -53,6 +65,9 @@ impl core::fmt::Debug for Finder {
 }
 
 impl Finder {
+    /// Whether the last search was so long that there should be no other in the same turn.
+    pub(crate) fn was_long(&self) -> bool { self.looked > 2_500 }
+
     /// Which cells of a level can be walked, and where it ends. Done when a search first gets there.
     fn chart(&mut self, map: &[Tile], z: usize) {
         let at = z * LEVEL;
@@ -72,6 +87,7 @@ impl Finder {
     /// The shortest way from `start` to a cell that is a `goal`, breadth first over cells that
     /// can be walked. The last letter is the first step. Empty if already there.
     pub fn route(&mut self, map: &[Tile], start: usize, goal: impl Fn(usize) -> bool) -> Option<String> {
+        self.looked = 0;
         if goal(start) {
             return Some(String::new());
         }
@@ -85,6 +101,7 @@ impl Finder {
         self.from[start] = self.from[start] & 0xF0 | START;
         self.now.push(start as u16);
         while !self.now.is_empty() {
+            self.looked += self.now.len();
             for k in 0..self.now.len() {
                 let at = self.now[k] as usize;
                 let edges = self.from[at];

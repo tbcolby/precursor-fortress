@@ -9,7 +9,7 @@
 
 use crate::deep;
 use crate::life::{Creature, Kind, Wet, MAX_WET};
-use crate::path::{step, Finder};
+use crate::path::{step, Finder, Vain};
 use crate::tale::{self, Pending, TALES};
 use crate::tile::Tile;
 use serde::{Deserialize, Serialize};
@@ -1302,6 +1302,9 @@ impl World {
         let mut finder = std::mem::take(&mut self.finder);
         let route = finder.route(&self.map, self.dwarves[i].at(), |c| goal(self, c));
         self.finder = finder;
+        if self.finder.was_long() {
+            self.searches = 0;
+        }
         match route {
             Some(r) => {
                 self.dwarves[i].route = r;
@@ -1388,9 +1391,9 @@ impl World {
         }
         // Nothing has changed since this one last looked in vain: it would be in vain again. Only
         // saves the work, so it is not in the save.
-        let vain = (self.dwarves[i].name, self.finder.changes, taken.clone());
-        if self.searches > 0 && self.finder.vain.contains(&vain) {
-            self.searches -= 1;
+        let vain = Vain { who: self.dwarves[i].name, changes: self.finder.changes, taken: taken.clone(), picky: false };
+        if let Some((_, long)) = self.finder.vain.iter().find(|v| v.0 == vain).filter(|_| self.searches > 0) {
+            self.searches = if *long { 0 } else { self.searches - 1 };
             return false;
         }
         let fair = self.searches > 0;
@@ -1402,8 +1405,8 @@ impl World {
             World::around(*p as usize).for_each(|c| self.flags[c] &= !TARGET);
         }
         if !ok && fair {
-            self.finder.vain.retain(|v| v.0 != vain.0);
-            self.finder.vain.push(vain);
+            self.finder.vain.retain(|v| v.0.who != vain.who);
+            self.finder.vain.push((vain, self.finder.was_long()));
         }
         if ok {
             let end = self.end_of_route(i);
