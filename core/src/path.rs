@@ -40,6 +40,8 @@ pub struct Finder {
     next: Vec<u16>,
     /// Who looked for work in vain, and whether that took long.
     pub(crate) vain: Vec<(Vain, bool)>,
+    /// For somebody who has no key to the strong doors.
+    pub(crate) stranger: bool,
     /// Cells the last search looked at.
     pub(crate) looked: usize,
     /// Goes up when the map or the orders change.
@@ -75,7 +77,7 @@ impl Finder {
     fn chart(&mut self, map: &[Tile], z: usize) {
         let at = z * LEVEL;
         for (f, t) in self.from[at..at + LEVEL].iter_mut().zip(&map[at..at + LEVEL]) {
-            *f = if t.walkable() { 0 } else { SHUT };
+            *f = if t.walkable() && !(self.stranger && *t == Tile::Gate) { 0 } else { SHUT };
         }
         for y in 0..MAP_H {
             self.from[at + idx(0, y)] |= EDGES[0];

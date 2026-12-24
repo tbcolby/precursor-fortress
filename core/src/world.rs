@@ -13,6 +13,7 @@ use crate::mind::{self, Bond, Fear, Grave, Mind, Want, What};
 use crate::path::{step, Finder, Vain};
 use crate::tale::{self, Pending, TALES};
 use crate::tile::Tile;
+use crate::trouble::{Band, Foe, Fray};
 use crate::winter::{Harm, Trader};
 use crate::work::{Good, Heap, Load, Plan, CARRY, RECIPES};
 use serde::{Deserialize, Serialize};
@@ -34,8 +35,8 @@ pub const MAX_MESSAGES: usize = 50;
 /// 1: a single level (before 0.3).
 /// 2: levels (0.3). 3: people with a mind of their own (0.4).
 /// 4: goods that lie about, workshops, a plan (0.5).
-/// 5: cold, coats and a trader (0.6).
-pub const SAVE_VERSION: u32 = 5;
+/// 5: cold, coats and a trader (0.6). 6: trouble, and what helps against it (0.7).
+pub const SAVE_VERSION: u32 = 6;
 /// Highest value of any dwarf stat or skill.
 pub const STAT_MAX: u8 = 100;
 pub const SKILL_MAX: u8 = 20;
@@ -51,7 +52,7 @@ pub struct Goal {
 
 /// Where a goal stands in this list is its number in the save, so new ones go to the end.
 /// They are met in the order of [`ORDER`]; the last ones take years.
-pub const GOALS: [Goal; 16] = [
+pub const GOALS: [Goal; 18] = [
     Goal { text: "Dig into the rock", how: "Put the cursor on rock beside a tunnel and press M." },
     Goal { text: "Dig out 5 tiles of rock", how: "R marks a whole block. Somebody comes and digs it." },
     Goal { text: "Have 8 beds", how: "Press B on bare floor. Somebody fetches the wood." },
@@ -68,8 +69,10 @@ pub const GOALS: [Goal; 16] = [
     Goal { text: "Make a trinket", how: "It takes a bench, metal and a bright stone from below." },
     Goal { text: "Trade before the snow", how: "Somebody comes up the road every autumn. Press X then." },
     Goal { text: "A coat for everybody", how: "The trader has cloth, mushrooms give some. A bench makes coats." },
+    Goal { text: "Put up a strong door", how: "3 metal, with B, on the doors to the hill. Others have to break it." },
+    Goal { text: "Have a guard with a spear", how: "An anvil makes spears. Then press D and 8 for somebody." },
 ];
-const ORDER: [u8; GOALS.len()] = [0, 1, 10, 3, 2, 11, 4, 14, 5, 6, 13, 15, 7, 8, 9, 12];
+const ORDER: [u8; GOALS.len()] = [0, 1, 10, 3, 2, 11, 4, 14, 5, 6, 16, 17, 13, 15, 7, 8, 9, 12];
 
 /// Things that happen once and are then known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,10 +145,12 @@ pub enum Job {
     Hauling,
     /// Whatever comes first for the fortress.
     Helping,
+    /// Since 0.7.
+    Guarding,
 }
 
 impl Job {
-    pub const ALL: [Job; 7] = [Job::Idle, Job::Mining, Job::Farming, Job::Woodcutting, Job::Crafting, Job::Hauling, Job::Helping];
+    pub const ALL: [Job; 8] = [Job::Idle, Job::Mining, Job::Farming, Job::Woodcutting, Job::Crafting, Job::Hauling, Job::Helping, Job::Guarding];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -156,6 +161,7 @@ impl Job {
             Job::Crafting => "Making things",
             Job::Hauling => "Carrying",
             Job::Helping => "Anything",
+            Job::Guarding => "Guarding",
         }
     }
 }
@@ -194,6 +200,10 @@ pub enum Errand {
     Bring,
     /// Work at a workshop: which one, and the number of the recipe.
     Make { at: u16, what: u8 },
+    /// Since 0.7: stand up to whoever has come in.
+    Fight,
+    /// Set a trap again.
+    Set(u16),
 }
 
 /// How the current job is going.
@@ -275,6 +285,12 @@ pub struct Dwarf {
     /// Kinds of work already looked at since the last rest.
     #[serde(default)]
     pub tried: u8,
+    // Since 0.7.
+    #[serde(default)]
+    pub skill_fighting: u8,
+    /// A spear, and by whom, as with the pick.
+    #[serde(default)]
+    pub spear: Option<u8>,
 }
 
 impl Dwarf {
@@ -313,6 +329,7 @@ impl Dwarf {
                 (Job::Crafting, _) => "Nothing to make just now",
                 (Job::Hauling, _) => "Nothing to carry just now",
                 (Job::Helping, _) => "Looking for something to do",
+                (Job::Guarding, _) => "Keeping an eye on things",
             },
         }
         .into()
@@ -401,10 +418,13 @@ pub struct Resources {
     pub cloth: u32,
     #[serde(default)]
     pub coats: u32,
+    // None before 0.7.
+    #[serde(default)]
+    pub spears: u32,
 }
 
 impl Resources {
-    pub fn new() -> Self { Self { stone: 30, wood: 20, food: 50, ore: 0, metal: 0, drinks: 20, gems: 0, picks: 0, trinkets: 0, cloth: 0, coats: 0 } }
+    pub fn new() -> Self { Self { stone: 30, wood: 20, food: 50, ore: 0, metal: 0, drinks: 20, gems: 0, picks: 0, trinkets: 0, cloth: 0, coats: 0, spears: 0 } }
 }
 
 impl Default for Resources {
@@ -464,6 +484,8 @@ pub fn build_cost(tile: Tile) -> Option<(&'static str, u32)> {
         Tile::Hearth => ("stone", 6),
         Tile::Still => ("wood", 5),
         Tile::Bench => ("wood", 4),
+        Tile::Gate => ("metal", 3),
+        Tile::Trap => ("metal", 2),
         _ => return None,
     })
 }
@@ -597,6 +619,15 @@ pub struct Saved {
     pub quiet_fire: u8,
     #[serde(default)]
     pub tailors: Vec<u8>,
+    // Trouble. Missing in saves from before 0.7.
+    #[serde(default)]
+    pub foes: Vec<Foe>,
+    #[serde(default)]
+    pub band: Band,
+    #[serde(default)]
+    pub fray: Option<Fray>,
+    #[serde(default)]
+    pub smiths: Vec<u8>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -664,6 +695,12 @@ pub struct World {
     pub(crate) quiet_fire: u8,
     /// Who sewed the coats nobody has taken yet, by name.
     pub(crate) tailors: Vec<u8>,
+    pub foes: Vec<Foe>,
+    pub band: Band,
+    /// What has happened since somebody came in.
+    pub fray: Option<Fray>,
+    /// Who forged the spears nobody has taken yet, by name.
+    pub(crate) smiths: Vec<u8>,
 }
 
 impl std::fmt::Debug for World {
@@ -787,6 +824,10 @@ impl World {
             traded: false,
             quiet_fire: 0,
             tailors: Vec::new(),
+            foes: Vec::new(),
+            band: Band::default(),
+            fray: None,
+            smiths: Vec::new(),
         };
         for _ in 0..8 {
             w.rand();
@@ -1004,7 +1045,7 @@ impl World {
         }
     }
 
-    fn new_dwarf(&mut self, x: usize, y: usize, job: Job) -> Dwarf {
+    pub(crate) fn new_dwarf(&mut self, x: usize, y: usize, job: Job) -> Dwarf {
         let name = self.next_name();
         Dwarf {
             name,
@@ -1038,6 +1079,8 @@ impl World {
             chill: 0,
             coat: None,
             harm: Harm::Hunger,
+            skill_fighting: 0,
+            spear: None,
         }
     }
 
@@ -1195,6 +1238,7 @@ impl World {
         for k in 0..n {
             self.tick_dwarf((k + self.tick as usize) % n);
         }
+        self.move_foes();
         self.searches = SEARCHES;
         if self.tick % 3 == 0 {
             self.move_cat();
@@ -1221,6 +1265,10 @@ impl World {
                 if let Some(maker) = d.coat {
                     self.leave(d.at(), Good::Coats, 1);
                     self.tailors.push(maker);
+                }
+                if let Some(maker) = d.spear {
+                    self.leave(d.at(), Good::Spears, 1);
+                    self.smiths.push(maker);
                 }
                 self.mourn(&d);
             } else {
@@ -1262,6 +1310,8 @@ impl World {
                 "Now they made things nobody needed, only because they were beautiful.",
                 "",
                 "Everybody had a coat.",
+                "Now there was a door that had to be broken to come in.",
+                "",
             ];
             let id = self.next_goal().unwrap_or(0);
             if !DEEDS[id].is_empty() {
@@ -1302,6 +1352,8 @@ impl World {
             Some(12) => self.has_found(Found::Bottom),
             Some(13) => self.all_of(Good::Trinkets) > 0,
             Some(14) => self.traded,
+            Some(16) => self.how_many(Tile::Gate) > 0,
+            Some(17) => self.dwarves.iter().any(|d| d.job == Job::Guarding && d.spear.is_some()),
             Some(15) => self.dwarves.iter().all(|d| d.coat.is_some()),
             _ => false,
         }
@@ -1311,6 +1363,7 @@ impl World {
         self.day += 1;
         self.small_talk = self.small_talk.saturating_sub(1);
         self.another_day();
+        self.who_comes();
         self.spoil();
         if self.day <= DAYS_PER_SEASON {
             self.road();
@@ -1405,6 +1458,7 @@ impl World {
                 }
             }
             self.heal(i);
+            self.wakes_up(i);
             let cold = self.too_cold(i);
             let d = &mut self.dwarves[i];
             if d.activity == Activity::Working {
@@ -1464,6 +1518,9 @@ impl World {
             self.walk(i);
             return;
         }
+        if self.meets_trouble(i) {
+            return;
+        }
         self.think(i);
         if self.dwarves[i].errand == Errand::None && self.dwarves[i].job != Job::Idle {
             self.look_for_work(i);
@@ -1491,6 +1548,7 @@ impl World {
             Errand::Dig(p) => self.work_mining(i, p as usize),
             Errand::Cut(p) => self.work_cutting(i, p as usize),
             Errand::Farm(p) => self.work_farming(i, p as usize),
+            Errand::Set(p) => self.work_trap(i, p as usize),
             Errand::Make { at, what } => self.work_making(i, at as usize, what as usize),
             _ => {
                 self.dwarves[i].progress = Progress::Waiting;
@@ -1544,7 +1602,7 @@ impl World {
     }
 
     /// Move one cell along the route. If the way is no longer open, think again.
-    fn walk(&mut self, i: usize) {
+    pub(crate) fn walk(&mut self, i: usize) {
         if self.deep_snow(i) {
             return;
         }
@@ -1625,7 +1683,8 @@ impl World {
         self.set_out(i, |w, c| {
             let all_far = !shy || w.creatures.iter().all(|k| crate::life::apart(k.at as usize, c).is_none_or(|n| n > 4));
             let far = all_far && !w.is_wet(c) && w.creatures.iter().filter(|k| k.kind == Kind::Hookjaw).all(|k| crate::life::apart(k.at as usize, c).is_none_or(|n| n > 9));
-            far && c != at
+            let safe = w.foes.iter().all(|f| crate::life::apart(f.at as usize, c).is_none_or(|n| n > 7));
+            far && safe && c != at
         });
     }
 
@@ -1634,6 +1693,9 @@ impl World {
 
     /// The same for a coat.
     pub fn coat_from(&self, i: usize) -> Option<String> { self.maker(i, self.dwarves.get(i)?.coat?) }
+
+    /// And for a spear.
+    pub fn spear_from(&self, i: usize) -> Option<String> { self.maker(i, self.dwarves.get(i)?.spear?) }
 
     fn maker(&self, i: usize, by: u8) -> Option<String> {
         Some(match by {
@@ -2083,10 +2145,12 @@ impl World {
             return Err(BuildError::OutOfMap);
         }
         let Some((res, n)) = build_cost(tile) else { return Err(BuildError::Unsupported) };
-        if !self.looks_like(i).buildable() {
+        // A strong door goes where a door is.
+        let old_door = tile == Tile::Gate && self.looks_like(i) == Tile::Door;
+        if !self.looks_like(i).buildable() && !old_door {
             return Err(BuildError::NotBuildable);
         }
-        if !tile.walkable() && (self.who(i).is_some() || self.creature_at(i).is_some()) {
+        if (!tile.walkable() || (tile == Tile::Gate && self.foe_at(i).is_some())) && (self.who(i).is_some() || self.creature_at(i).is_some() || self.foe_at(i).is_some()) {
             return Err(BuildError::Occupied);
         }
         let slot = match res {
@@ -2111,7 +2175,7 @@ impl World {
 
     pub fn dismantle_at(&mut self, i: usize) -> bool {
         let t = self.looks_like(i);
-        let built = matches!(t, Tile::Bed | Tile::Table | Tile::Chair | Tile::Door | Tile::Barrel | Tile::Anvil | Tile::Wall | Tile::Store | Tile::Furnace | Tile::Still | Tile::Bench | Tile::Hearth);
+        let built = matches!(t, Tile::Bed | Tile::Table | Tile::Chair | Tile::Door | Tile::Barrel | Tile::Anvil | Tile::Wall | Tile::Store | Tile::Furnace | Tile::Still | Tile::Bench | Tile::Hearth | Tile::Gate | Tile::Trap | Tile::Sprung);
         if !built || i >= CELLS {
             return false;
         }
@@ -2143,16 +2207,17 @@ impl World {
                 Job::Crafting => format!("{n} rolls up their sleeves."),
                 Job::Hauling => format!("{n} carries things from now on."),
                 Job::Helping => format!("{n} helps wherever it is needed."),
+                Job::Guarding => format!("{n} keeps guard."),
             });
         }
     }
 
     pub fn fortress_score(&self) -> u32 {
         let rooms = (self.how_many(Tile::Floor) + self.how_many(Tile::Store)) as u64;
-        let furniture: usize = [Tile::Bed, Tile::Table, Tile::Chair, Tile::Anvil, Tile::Barrel, Tile::Furnace, Tile::Still, Tile::Bench, Tile::Hearth].iter().map(|t| self.how_many(*t)).sum();
+        let furniture: usize = [Tile::Bed, Tile::Table, Tile::Chair, Tile::Anvil, Tile::Barrel, Tile::Furnace, Tile::Still, Tile::Bench, Tile::Hearth, Tile::Gate, Tile::Trap].iter().map(|t| self.how_many(*t)).sum();
         let furniture = furniture as u64;
         let r = &self.resources;
-        let wealth = r.stone as u64 + r.wood as u64 * 2 + r.ore as u64 + r.metal as u64 * 5 + r.food as u64 + r.drinks as u64 + r.gems as u64 * 8 + r.picks as u64 * 15 + r.trinkets as u64 * 25 + r.cloth as u64 * 4 + r.coats as u64 * 12;
+        let wealth = r.stone as u64 + r.wood as u64 * 2 + r.ore as u64 + r.metal as u64 * 5 + r.food as u64 + r.drinks as u64 + r.gems as u64 * 8 + r.picks as u64 * 15 + r.trinkets as u64 * 25 + r.cloth as u64 * 4 + r.coats as u64 * 12 + r.spears as u64 * 10;
         let happiness: u64 = self.dwarves.iter().map(|d| d.happiness as u64).sum();
         (rooms * 2 + furniture * 10 + wealth + happiness).min(u32::MAX as u64) as u32
     }
@@ -2229,7 +2294,7 @@ impl World {
         }
         orders.sort_unstable();
         let r = &s.resources;
-        if [r.stone, r.wood, r.food, r.ore, r.metal, r.drinks, r.gems, r.picks, r.trinkets, r.cloth, r.coats].iter().any(|v| *v > RES_CAP) {
+        if [r.stone, r.wood, r.food, r.ore, r.metal, r.drinks, r.gems, r.picks, r.trinkets, r.cloth, r.coats, r.spears].iter().any(|v| *v > RES_CAP) {
             return Err(bad);
         }
         if s.dwarves.len() > MAX_DWARVES {
@@ -2241,7 +2306,7 @@ impl World {
         }
         for d in &s.dwarves {
             let stats = [d.happiness, d.hunger, d.energy, d.health, d.chill];
-            let skills = [d.skill_mining, d.skill_farming, d.skill_cutting, d.skill_making];
+            let skills = [d.skill_mining, d.skill_farming, d.skill_cutting, d.skill_making, d.skill_fighting];
             let x = d.x as usize;
             let y = d.y as usize;
             if x >= MAP_W
@@ -2249,7 +2314,7 @@ impl World {
                 || d.z as usize >= LEVELS
                 || !map[cell(x, y, d.z as usize)].walkable()
                 || d.route.len() > CELLS
-                || matches!(d.errand, Errand::Dig(p) | Errand::Cut(p) | Errand::Farm(p) | Errand::Fetch(p) if p as usize >= CELLS)
+                || matches!(d.errand, Errand::Dig(p) | Errand::Cut(p) | Errand::Farm(p) | Errand::Fetch(p) | Errand::Set(p) if p as usize >= CELLS)
                 || matches!(d.errand, Errand::Make { at, what } if at as usize >= CELLS || what as usize >= RECIPES.len())
                 || d.load.is_some_and(|l| l.n == 0 || l.n > CARRY + 10)
                 || stats.iter().any(|v| *v > STAT_MAX)
@@ -2333,6 +2398,10 @@ impl World {
             traded: s.traded,
             quiet_fire: s.quiet_fire,
             tailors: s.tailors,
+            foes: s.foes,
+            band: s.band,
+            fray: s.fray,
+            smiths: s.smiths,
         };
         if old {
             // The hill stands as it was. What is below it has been there all along.
@@ -2344,6 +2413,7 @@ impl World {
         }
         w.mend_work();
         w.mend_winter();
+        w.mend_trouble();
         w.count();
         w.seen_down_to = w.flags.iter().rposition(|f| f & KNOWN != 0).map_or(0, |i| i / LEVEL);
         Ok(w)
@@ -2365,7 +2435,7 @@ impl Serialize for Stored<'_> {
         use serde::ser::SerializeStruct;
         let w = self.0;
         let orders = |stairs: bool| Each(move || w.orders.iter().filter(move |i| w.is_stairs_order(**i as usize) == stairs));
-        let mut o = s.serialize_struct("Saved", 42)?;
+        let mut o = s.serialize_struct("Saved", 46)?;
         o.serialize_field("version", &SAVE_VERSION)?;
         o.serialize_field("map", &w.map[..LEVEL].iter().map(|t| t.glyph()).collect::<String>())?;
         o.serialize_field("marks", &orders(false))?;
@@ -2408,6 +2478,10 @@ impl Serialize for Stored<'_> {
         o.serialize_field("traded", &w.traded)?;
         o.serialize_field("quiet_fire", &w.quiet_fire)?;
         o.serialize_field("tailors", &w.tailors)?;
+        o.serialize_field("foes", &w.foes)?;
+        o.serialize_field("band", &w.band)?;
+        o.serialize_field("fray", &w.fray)?;
+        o.serialize_field("smiths", &w.smiths)?;
         o.end()
     }
 }

@@ -23,10 +23,12 @@ pub enum Good {
     // Since 0.6.
     Cloth,
     Coats,
+    // Since 0.7.
+    Spears,
 }
 
 impl Good {
-    pub const ALL: [Good; 11] = [
+    pub const ALL: [Good; 12] = [
         Good::Stone,
         Good::Wood,
         Good::Food,
@@ -38,12 +40,13 @@ impl Good {
         Good::Trinkets,
         Good::Cloth,
         Good::Coats,
+        Good::Spears,
     ];
 
     /// `1 trinket`, `3 ore`, `1 bright stone`
     pub fn amount(self, n: u32) -> String {
         let name = self.name();
-        let one = n == 1 && matches!(self, Good::Gems | Good::Picks | Good::Trinkets | Good::Drinks | Good::Coats);
+        let one = n == 1 && matches!(self, Good::Gems | Good::Picks | Good::Trinkets | Good::Drinks | Good::Coats | Good::Spears);
         format!("{n} {}", if one { name.trim_end_matches('s') } else { name })
     }
 
@@ -60,6 +63,7 @@ impl Good {
             Good::Trinkets => "trinkets",
             Good::Cloth => "cloth",
             Good::Coats => "coats",
+            Good::Spears => "spears",
         }
     }
 }
@@ -92,6 +96,7 @@ impl Resources {
             Good::Trinkets => &mut self.trinkets,
             Good::Cloth => &mut self.cloth,
             Good::Coats => &mut self.coats,
+            Good::Spears => &mut self.spears,
         }
     }
 }
@@ -139,17 +144,18 @@ pub struct Recipe {
 }
 
 /// Where a recipe stands is its number in the saves, so new ones go to the end.
-pub const RECIPES: [Recipe; 5] = [
+pub const RECIPES: [Recipe; 6] = [
     Recipe { makes: (Good::Metal, 2), needs: &[(Good::Ore, 3)], at: Tile::Furnace, work: 5, doing: "Smelting ore" },
     Recipe { makes: (Good::Drinks, 8), needs: &[(Good::Food, 5)], at: Tile::Still, work: 5, doing: "Brewing" },
     Recipe { makes: (Good::Picks, 1), needs: &[(Good::Metal, 3), (Good::Wood, 1)], at: Tile::Anvil, work: 12, doing: "Forging a pick" },
     Recipe { makes: (Good::Trinkets, 1), needs: &[(Good::Gems, 1), (Good::Metal, 1)], at: Tile::Bench, work: 14, doing: "Making a trinket" },
     Recipe { makes: (Good::Coats, 1), needs: &[(Good::Cloth, 2)], at: Tile::Bench, work: 10, doing: "Sewing a coat" },
+    Recipe { makes: (Good::Spears, 1), needs: &[(Good::Metal, 2), (Good::Wood, 1)], at: Tile::Anvil, work: 10, doing: "Forging a spear" },
 ];
 
 /// What there should always be in the stores: what, how much more or less with one key, and how
 /// much in a new fortress.
-pub const KEEP: [(Good, u16, u16); 7] = [
+pub const KEEP: [(Good, u16, u16); 8] = [
     (Good::Food, 20, 60),
     (Good::Drinks, 5, 20),
     (Good::Wood, 10, 40),
@@ -157,6 +163,7 @@ pub const KEEP: [(Good, u16, u16); 7] = [
     (Good::Picks, 1, 2),
     (Good::Trinkets, 1, 2),
     (Good::Coats, 1, 2),
+    (Good::Spears, 1, 1),
 ];
 
 /// The kinds of work there are, for whoever has nothing else to do. Numbers in the saves.
@@ -167,9 +174,11 @@ pub enum Labor {
     Farm,
     Wood,
     Dig,
+    /// Since 0.7: traps, and for guards spears and practice.
+    Watch,
 }
 
-pub const LABORS: [Labor; 5] = [Labor::Carry, Labor::Make, Labor::Farm, Labor::Wood, Labor::Dig];
+pub const LABORS: [Labor; 6] = [Labor::Carry, Labor::Make, Labor::Farm, Labor::Wood, Labor::Dig, Labor::Watch];
 
 impl Labor {
     pub fn text(self) -> &'static str {
@@ -179,6 +188,7 @@ impl Labor {
             Labor::Farm => "Farm, if food is short",
             Labor::Wood => "Cut wood, if wood is short",
             Labor::Dig => "Dig what is marked",
+            Labor::Watch => "Set sprung traps again",
         }
     }
 }
@@ -192,6 +202,7 @@ impl Job {
             Job::Woodcutting => Some(Labor::Wood),
             Job::Crafting => Some(Labor::Make),
             Job::Hauling => Some(Labor::Carry),
+            Job::Guarding => Some(Labor::Watch),
             Job::Idle | Job::Helping => None,
         }
     }
@@ -219,7 +230,7 @@ pub struct Plan {
 }
 
 impl Default for Plan {
-    fn default() -> Self { Plan { first: vec![Labor::Farm as u8, Labor::Make as u8, Labor::Carry as u8, Labor::Wood as u8, Labor::Dig as u8], keep: KEEP.iter().map(|k| k.2).collect(), asked: vec![0; RECIPES.len()] } }
+    fn default() -> Self { Plan { first: vec![Labor::Farm as u8, Labor::Make as u8, Labor::Carry as u8, Labor::Wood as u8, Labor::Dig as u8, Labor::Watch as u8], keep: KEEP.iter().map(|k| k.2).collect(), asked: vec![0; RECIPES.len()] } }
 }
 
 impl Plan {
@@ -305,7 +316,7 @@ impl World {
     pub fn has_stores(&self) -> bool { self.how_many(Tile::Store) + self.how_many(Tile::Barrel) > 0 }
 
     /// Store places and the sides of barrels.
-    fn store_cells(&self) -> Vec<u16> {
+    pub(crate) fn store_cells(&self) -> Vec<u16> {
         let mut cells = Vec::new();
         for (i, t) in self.cells().iter().enumerate() {
             match t {
@@ -409,6 +420,10 @@ impl World {
                 self.add_message(&format!("{n} wears a coat that {} sewed.", crate::world::name_of(maker)));
                 self.warm(me, maker, 8, crate::mind::Why::Coat, 0);
             }
+        }
+        if self.wants_spear(i) && spend(&mut self.resources.spears, 1) {
+            let maker = if self.smiths.is_empty() { u8::MAX } else { self.smiths.remove(0) };
+            self.dwarves[i].spear = Some(maker);
         }
         let d = &self.dwarves[i];
         if d.pick.is_some() || !matches!(d.job, Job::Mining | Job::Helping) || !spend(&mut self.resources.picks, 1) {
@@ -542,10 +557,17 @@ impl World {
         self.dwarves[i].rest = 7;
     }
 
+    /// Whether a guard should fetch a spear now.
+    fn wants_spear(&self, i: usize) -> bool {
+        let d = &self.dwarves[i];
+        d.job == Job::Guarding && d.spear.is_none() && self.resources.spears > 0
+    }
+
     /// Find something of this kind to do and set out for it.
     fn take_on(&mut self, i: usize, l: Labor, own: bool, again: bool) -> bool {
         let taken = |w: &World, e: Errand| w.dwarves.iter().any(|d| d.errand == e);
         match l {
+            Labor::Watch => (own && self.wants_spear(i) && self.go_to_stores(i)) || self.look_for_traps(i) || (own && self.look_for_practice(i)),
             Labor::Dig => {
                 // First a better pick, if there is one for them.
                 let coming = self.dwarves.iter().filter(|d| d.errand == Errand::Bring && d.load.is_none()).count() as u32;
@@ -653,6 +675,10 @@ impl World {
                 self.makers.push(self.dwarves[i].name);
                 self.add_message(&format!("{n} has made a good pick."));
             }
+            Good::Spears => {
+                self.smiths.push(self.dwarves[i].name);
+                self.add_message(&format!("{n} has forged a spear."));
+            }
             Good::Trinkets => {
                 self.add_message(&format!("{n} has made a trinket of metal and bright stone."));
                 self.remember(i, crate::mind::What::Made, 0, Good::Trinkets as u8);
@@ -682,6 +708,10 @@ impl World {
                 let r = &RECIPES[what as usize % RECIPES.len()];
                 if there { r.doing.into() } else { format!("Walking to the {}", self.tile(at as usize).name().to_lowercase()) }
             }
+            Errand::Fight if there => format!("Fighting {}", self.fray.as_ref().map_or("", |f| f.kin.them())),
+            Errand::Fight => "Running to the fight".into(),
+            Errand::Set(_) if there => "Setting a trap".into(),
+            Errand::Set(_) => "Walking to a sprung trap".into(),
             _ => return None,
         })
     }
@@ -711,6 +741,7 @@ impl World {
         self.heaps.retain(|h| (h.at as usize) < CELLS && h.n > 0 && map[h.at as usize].walkable());
         self.heaps.truncate(MAX_HEAPS);
         self.makers.truncate(self.all_of(Good::Picks) as usize);
+        self.smiths.truncate(self.all_of(Good::Spears) as usize);
         self.plan = std::mem::take(&mut self.plan).mended();
     }
 

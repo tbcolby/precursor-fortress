@@ -5,6 +5,7 @@
 use crate::art;
 use crate::canvas::{Canvas, Sprite};
 use crate::path::step;
+use crate::trouble::{Foe, Kin};
 use crate::world::{cell, Season, CELLS, LEVEL, LEVELS, MAP_H, MAP_W};
 use crate::mind::Want;
 use crate::{Activity, Errand, Progress, Tile, World};
@@ -270,6 +271,9 @@ fn ground(c: &mut Canvas, w: &World, at: (usize, usize, usize), px: i32, py: i32
         Tile::Still => c.put(&art::STILL, px, py),
         Tile::Bench => c.put(&art::BENCH, px, py),
         Tile::Hearth => c.put(if w.fire_burns() { &art::FIRE } else { &art::HEARTH }, px, py),
+        Tile::Gate => c.put(&art::GATE, px, py),
+        Tile::Trap => c.put(&art::TRAP, px, py),
+        Tile::Sprung => c.put(&art::SPRUNG, px, py),
         Tile::Stairs => c.put(stairs(w, i), px, py),
     }
     if w.is_wet(i) {
@@ -284,7 +288,7 @@ fn ground(c: &mut Canvas, w: &World, at: (usize, usize, usize), px: i32, py: i32
 }
 
 /// The pictures and what they are, for the help: ground first, then what lives there.
-pub const LEGEND: [(&str, &Sprite); 26] = [
+pub const LEGEND: [(&str, &Sprite); 30] = [
     ("Ore", &art::ORE),
     ("Bright stone", &art::GEM),
     ("Stairs down", &art::STAIRS_DOWN),
@@ -310,8 +314,21 @@ pub const LEGEND: [(&str, &Sprite); 26] = [
     ("Bench", &art::BENCH),
     ("Hearth", &art::FIRE),
     ("Trader", &art::TRADER),
+    ("Strong door", &art::GATE),
+    ("Trap", &art::TRAP),
+    ("Gleaner", &art::GLEANER),
+    ("Slagback", &art::SLAGBACK),
     ("Quarrel", &art::CROSS),
 ];
+
+/// Who has come.
+pub fn foe(f: &Foe) -> &'static Sprite {
+    match (f.kin, f.chief) {
+        (Kin::Gleaner, true) => &art::CHIEF,
+        (Kin::Gleaner, false) => &art::GLEANER,
+        (Kin::Slagback, _) => &art::SLAGBACK,
+    }
+}
 
 /// Draw the map into the top left of `c`, and the gauge at its right edge.
 pub fn map(c: &mut Canvas, w: &World, v: &View) {
@@ -354,6 +371,14 @@ pub fn map(c: &mut Canvas, w: &World, v: &View) {
             c.put(art::creature(k.kind), px, py);
         }
     }
+    for f in &w.foes {
+        if let Some((px, py)) = here(f.at as usize) {
+            c.put(foe(f), px, py);
+            if f.load > 0 && f.kin == Kin::Gleaner {
+                c.put(&art::SACK, px, py);
+            }
+        }
+    }
     for d in &w.dwarves {
         let Some((px, py)) = here(d.at()) else { continue };
         if d.activity == Activity::Sleeping || d.lies_hurt() {
@@ -367,7 +392,9 @@ pub fn map(c: &mut Canvas, w: &World, v: &View) {
         if d.chill >= crate::winter::FREEZING {
             c.put(&art::SHIVER, px, py);
         }
-        if matches!(d.activity, Activity::Eating(_)) {
+        if d.errand == Errand::Fight && d.route.is_empty() {
+            c.put(&art::CLASH, px, py);
+        } else if matches!(d.activity, Activity::Eating(_)) {
             c.put(&art::MEAL, px, py);
         } else if let Errand::Free { want: Want::Friend(_) | Want::Bedside(_), .. } = d.errand {
             c.put(&art::TALK, px, py);

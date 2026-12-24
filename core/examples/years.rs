@@ -41,7 +41,9 @@ fn play(w: &mut World) {
     let t = w.tick as usize;
     if t % 40 == 0 {
         for i in 0..w.dwarves.len() {
-            let job = [Job::Mining, Job::Helping, Job::Farming, Job::Helping, Job::Helping, Job::Mining, Job::Helping, Job::Helping][i % 8];
+            let job = [Job::Mining, Job::Helping, Job::Farming, Job::Helping, Job::Helping, Job::Mining, Job::Helping, Job::Guarding][i % 8];
+            // Two at the door from the second year on.
+            let job = if w.year > 1 && i == 4 { Job::Guarding } else { job };
             w.set_job(i, job);
         }
         // Before the snow there should be enough for everybody.
@@ -51,6 +53,13 @@ fn play(w: &mut World) {
         for t in [Tile::Furnace, Tile::Bench] {
             if w.how_many(t) == 0 && w.tick > 100 {
                 build(w, t);
+            }
+        }
+        // Strong doors to the hill, and traps behind them.
+        for (x, tile) in [(19, Tile::Gate), (20, Tile::Gate), (19, Tile::Trap), (20, Tile::Trap)] {
+            let i = cell(x, if tile == Tile::Gate { 6 } else { 5 }, 0);
+            if w.resources.metal >= 8 && matches!(w.tile(i), Tile::Door | Tile::Floor) {
+                w.build_at(i, tile).ok();
             }
         }
         if w.marked_count() < 8 {
@@ -66,6 +75,12 @@ fn play(w: &mut World) {
         if w.bed_count() <= w.dwarves.len() && w.dwarves.len() < 12 {
             build(w, Tile::Bed);
         }
+    }
+    // Whoever has plenty gives.
+    if let Some((_, _, want)) = w.at_the_gate().filter(|_| t % 15 == 0) {
+        let plenty = w.resources.food > want * 3;
+        let choice = if plenty { 0 } else { 1 + (w.band.visits as usize) % 2 };
+        w.answer_gate(choice);
     }
     if w.tale().is_some() && t % 30 == 0 {
         w.answer(t / 30 % 2);

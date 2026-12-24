@@ -26,6 +26,9 @@ pub enum Harm {
     #[default]
     Hunger,
     Cold,
+    // Since 0.7.
+    Gleaners,
+    Slagback,
 }
 
 impl Harm {
@@ -34,6 +37,8 @@ impl Harm {
         match self {
             Harm::Hunger => "starved",
             Harm::Cold => "froze to death",
+            Harm::Gleaners => "died fighting the gleaners",
+            Harm::Slagback => "was killed by the slagback",
         }
     }
 }
@@ -65,6 +70,7 @@ pub fn worth(g: Good) -> u32 {
         Good::Cloth => 5,
         Good::Gems => 10,
         Good::Coats => 14,
+        Good::Spears => 12,
         Good::Picks => 16,
         Good::Trinkets => 26,
     }
@@ -327,6 +333,12 @@ impl World {
             spend(self.resources.slot(*g), *n);
             if *g == Good::Picks {
                 self.makers.drain(..(*n as usize).min(self.makers.len()));
+            }
+            if *g == Good::Spears {
+                self.smiths.drain(..(*n as usize).min(self.smiths.len()));
+            }
+            if *g == Good::Coats {
+                self.tailors.drain(..(*n as usize).min(self.tailors.len()));
             }
         }
         for (g, n) in &get {

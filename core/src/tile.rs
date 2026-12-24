@@ -39,10 +39,16 @@ pub enum Tile {
     Bench,
     /// Since 0.6.
     Hearth,
+    // Since 0.7.
+    /// A strong door. People of the fortress have the key.
+    Gate,
+    Trap,
+    /// A trap that has closed.
+    Sprung,
 }
 
 impl Tile {
-    pub const ALL: [Tile; 26] = [
+    pub const ALL: [Tile; 29] = [
         Tile::Grass,
         Tile::Wall,
         Tile::Floor,
@@ -69,6 +75,9 @@ impl Tile {
         Tile::Still,
         Tile::Bench,
         Tile::Hearth,
+        Tile::Gate,
+        Tile::Trap,
+        Tile::Sprung,
     ];
 
     /// One distinct character per tile; also the save encoding.
@@ -100,6 +109,9 @@ impl Tile {
             Tile::Still => 'S',
             Tile::Bench => 'b',
             Tile::Hearth => 'H',
+            Tile::Gate => 'G',
+            Tile::Trap => 'v',
+            Tile::Sprung => 'w',
         }
     }
 
@@ -133,6 +145,9 @@ impl Tile {
             Tile::Still => "Still",
             Tile::Bench => "Bench",
             Tile::Hearth => "Hearth",
+            Tile::Gate => "Strong door",
+            Tile::Trap => "Trap",
+            Tile::Sprung => "Sprung trap",
         }
     }
 
@@ -151,6 +166,9 @@ impl Tile {
                 | Tile::Road
                 | Tile::Grave
                 | Tile::Store
+                | Tile::Gate
+                | Tile::Trap
+                | Tile::Sprung
         )
     }
 

@@ -165,9 +165,9 @@ fn stairs_lead_all_the_way_down_and_people_come_back() {
             w.resources.food = 500;
             w.step();
         }
-        // Except for whoever goes down there because they like it, or fetches something.
+        // Except for whoever goes down there because they like it, or fetches something, or fell asleep on the way.
         for (i, d) in w.dwarves.iter().enumerate() {
-            assert!(d.z == 0 || d.load.is_some() || matches!(d.errand, Errand::Free { .. }), "seed {seed}: farmers belong upstairs, but {} is {}", d.name(), w.doing(i));
+            assert!(d.z == 0 || d.load.is_some() || d.activity == Activity::Sleeping || matches!(d.errand, Errand::Free { .. }), "seed {seed}: farmers belong upstairs, but {} is {}", d.name(), w.doing(i));
         }
         check(&w);
     }

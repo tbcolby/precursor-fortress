@@ -149,7 +149,7 @@ fn a_deal_is_a_deal() {
         let mut w = World::new(seed % 7);
         let mut d = Dice(seed);
         until(&mut w, Season::Autumn, 8, |_| {});
-        w.resources = Resources { stone: 90, wood: 80, food: 70, ore: 60, metal: 20, drinks: 30, gems: 5, picks: 2, trinkets: 3, cloth: 0, coats: 0 };
+        w.resources = Resources { stone: 90, wood: 80, food: 70, ore: 60, metal: 20, drinks: 30, gems: 5, picks: 2, trinkets: 3, cloth: 0, coats: 0, spears: 0 };
         for _ in 0..12 {
             let mut pick = |n: usize| (0..d.below(4)).map(|_| (Good::ALL[d.below(11)], d.below(n) as u32)).collect::<Vec<_>>();
             let (mut give, mut get) = (pick(40), pick(12));

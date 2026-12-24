@@ -158,7 +158,7 @@ fn resources_saturate_instead_of_wrapping() {
 #[test]
 fn score_math_does_not_overflow() {
     let mut w = World::new(1);
-    w.resources = Resources { stone: RES_CAP, wood: RES_CAP, food: RES_CAP, ore: RES_CAP, metal: RES_CAP, drinks: RES_CAP, gems: RES_CAP, picks: RES_CAP, trinkets: RES_CAP, cloth: RES_CAP, coats: RES_CAP };
+    w.resources = Resources { stone: RES_CAP, wood: RES_CAP, food: RES_CAP, ore: RES_CAP, metal: RES_CAP, drinks: RES_CAP, gems: RES_CAP, picks: RES_CAP, trinkets: RES_CAP, cloth: RES_CAP, coats: RES_CAP, spears: RES_CAP };
     assert!(w.fortress_score() > 0);
 }
 
@@ -729,7 +729,7 @@ fn an_answer_you_cannot_pay_for_costs_nothing() {
     let mut w = World::new(3);
     for _ in 0..12 {
         until_tale(&mut w);
-        let before = Resources { stone: 0, wood: 0, food: 0, ore: 0, metal: 0, drinks: 0, gems: 0, picks: 0, trinkets: 0, cloth: 0, coats: 0 };
+        let before = Resources { stone: 0, wood: 0, food: 0, ore: 0, metal: 0, drinks: 0, gems: 0, picks: 0, trinkets: 0, cloth: 0, coats: 0, spears: 0 };
         w.resources = before;
         w.answer(0);
         let r = w.resources;

@@ -35,6 +35,8 @@ fn stone_and_metal_are_neither_lost_nor_made_from_nothing() {
             let (stone, dug) = (w.all_of(Good::Stone), w.dwarves.iter().map(|d| d.dug as u32).sum::<u32>());
             let (metal, ore, gems, trinkets, picks) =
                 (w.all_of(Good::Metal), w.all_of(Good::Ore), w.all_of(Good::Gems), w.all_of(Good::Trinkets), w.all_of(Good::Picks));
+            let spears = |w: &World| w.all_of(Good::Spears) + w.dwarves.iter().filter(|d| d.spear.is_some()).count() as u32;
+            let armed = spears(&w);
             let (people, had) = (w.dwarves.len(), w.dwarves.iter().filter(|d| d.pick.is_some()).count() as u32);
             if !quiet_step(&mut w) || people != w.dwarves.len() {
                 continue;
@@ -43,7 +45,7 @@ fn stone_and_metal_are_neither_lost_nor_made_from_nothing() {
             assert_eq!(w.all_of(Good::Stone), stone + 2 * more, "seed {seed}, turn {t}");
             let has = w.dwarves.iter().filter(|d| d.pick.is_some()).count() as u32;
             let (made, forged) = (w.all_of(Good::Trinkets) - trinkets, w.all_of(Good::Picks) + has - picks - had);
-            let smelted = (w.all_of(Good::Metal) + made + 3 * forged - metal) / 2;
+            let smelted = (w.all_of(Good::Metal) + made + 3 * forged + 2 * (spears(&w) - armed) - metal) / 2;
             if more == 0 {
                 assert_eq!(w.all_of(Good::Ore) + 3 * smelted, ore, "seed {seed}, turn {t}");
                 assert_eq!(w.all_of(Good::Gems) + made, gems, "seed {seed}, turn {t}");
@@ -97,7 +99,7 @@ fn without_a_place_for_them_things_lie_where_they_fell() {
 /// A fortress with every workshop and something to work with.
 fn workshops(seed: u32) -> World {
     let mut w = World::new(seed);
-    w.resources = Resources { stone: 50, wood: 60, food: 300, ore: 60, metal: 0, drinks: 0, gems: 5, picks: 0, trinkets: 0, cloth: 0, coats: 0 };
+    w.resources = Resources { stone: 50, wood: 60, food: 300, ore: 60, metal: 0, drinks: 0, gems: 5, picks: 0, trinkets: 0, cloth: 0, coats: 0, spears: 0 };
     for (x, t) in [(12, Tile::Furnace), (25, Tile::Bench)] {
         assert!(w.build(x, 9, t).is_ok());
     }

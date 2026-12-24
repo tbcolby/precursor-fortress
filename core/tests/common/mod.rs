@@ -26,7 +26,7 @@ pub fn reach(w: &World, start: usize) -> Vec<bool> {
 
 pub fn check(w: &World) {
     let r = &w.resources;
-    for v in [r.stone, r.wood, r.food, r.ore, r.metal, r.drinks, r.gems, r.picks, r.trinkets, r.cloth, r.coats] {
+    for v in [r.stone, r.wood, r.food, r.ore, r.metal, r.drinks, r.gems, r.picks, r.trinkets, r.cloth, r.coats, r.spears] {
         assert!(v <= RES_CAP);
     }
     assert!(w.dwarves.len() <= MAX_DWARVES && w.day >= 1 && w.day <= DAYS_PER_SEASON);
@@ -36,7 +36,7 @@ pub fn check(w: &World) {
         assert!(w.is_known(d.at()), "{} is where nobody has been", d.name());
         assert!([d.happiness, d.hunger, d.energy, d.health, d.chill].iter().all(|v| *v <= 100) && d.health > 0);
         assert!(d.load.is_none_or(|l| l.n > 0 && l.n <= CARRY), "{:?}", d.load);
-        assert!([d.skill_mining, d.skill_farming, d.skill_cutting, d.skill_making].iter().all(|v| *v <= 20));
+        assert!([d.skill_mining, d.skill_farming, d.skill_cutting, d.skill_making, d.skill_fighting].iter().all(|v| *v <= 20));
     }
     assert!(w.heaps.len() <= MAX_HEAPS);
     for (k, h) in w.heaps.iter().enumerate() {
@@ -47,6 +47,12 @@ pub fn check(w: &World) {
         let t = w.tile(k.at as usize);
         assert!(!matches!(t, Tile::Rock | Tile::Ore | Tile::Gem | Tile::Wall), "a {} in {t:?}", k.kind.name());
     }
+    for f in &w.foes {
+        assert!(w.tile(f.at as usize).walkable() && w.tile(f.at as usize) != Tile::Gate, "a {:?} in {:?}", f.kin, w.tile(f.at as usize));
+        assert!(f.health > 0 && f.load <= 12);
+    }
+    assert!(w.foes.len() <= 8 && (w.fray.is_none() || w.fray.as_ref().is_some_and(|f| f.turns <= 801)));
+    assert!(w.band.asks.is_none() || !w.foes.is_empty());
     if let Some((x, y)) = w.cat {
         assert!(w.get(x as usize, y as usize).walkable(), "the cat is in a wall");
     }
@@ -95,7 +101,7 @@ pub fn meddle(w: &mut World, d: &mut Dice) {
         }
         None => cell(d.below(MAP_W), d.below(MAP_H), z),
     };
-    match d.below(13) {
+    match d.below(14) {
         0..=2 => {
             w.order_dig(i);
         }
@@ -107,19 +113,22 @@ pub fn meddle(w: &mut World, d: &mut Dice) {
             w.order_stairs(i);
         }
         6 => {
-            let t = [Tile::Bed, Tile::Table, Tile::Chair, Tile::Door, Tile::Wall, Tile::Barrel, Tile::Anvil, Tile::Store, Tile::Furnace, Tile::Still, Tile::Bench, Tile::Hearth][d.below(12)];
+            let t = [Tile::Bed, Tile::Table, Tile::Chair, Tile::Door, Tile::Wall, Tile::Barrel, Tile::Anvil, Tile::Store, Tile::Furnace, Tile::Still, Tile::Bench, Tile::Hearth, Tile::Gate, Tile::Trap][d.below(14)];
             w.build_at(i, t).ok();
         }
         7 => {
             w.dismantle_at(i);
         }
-        8 | 9 => w.set_job(d.below(13), Job::ALL[[1, 1, 1, 2, 2, 3, 0, 4, 5, 6, 6][d.below(11)]]),
+        8 | 9 => w.set_job(d.below(13), Job::ALL[[1, 1, 1, 2, 2, 3, 0, 4, 5, 6, 6, 7][d.below(12)]]),
         10 => {
             w.ask_for(d.below(RECIPES.len()));
         }
         11 => {
-            w.plan.shift(d.below(5), d.below(2) == 0);
-            w.plan.more(d.below(6), d.below(2) == 0);
+            w.plan.shift(d.below(6), d.below(2) == 0);
+            w.plan.more(d.below(8), d.below(2) == 0);
+        }
+        12 => {
+            w.answer_gate(d.below(3));
         }
         _ => {
             w.answer(d.below(2));

@@ -9,6 +9,7 @@ pub mod mind;
 pub mod path;
 pub mod tale;
 pub mod tile;
+pub mod trouble;
 pub mod winter;
 pub mod work;
 pub mod world;
