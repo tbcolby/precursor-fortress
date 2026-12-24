@@ -971,7 +971,7 @@ impl App {
             y = s.para(y + 4, bottom, GlyphStyle::Small, &story);
         }
         let quirk = QUIRKS[(d.looks() as usize * 5 + w.name().len()) % QUIRKS.len()];
-        s.para(y, bottom, GlyphStyle::Small, quirk);
+        s.para(y + 3, bottom, GlyphStyle::Small, quirk);
     }
 
     fn draw_build(&mut self) {

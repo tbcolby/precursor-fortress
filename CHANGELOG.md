@@ -11,6 +11,7 @@
 - Animals that somebody spends time with get a name.
 - Stories go to the people they fit: the cat to whoever likes animals, the chair to the two who get on worst. No goat without crops, no feast in spring.
 - The thirteenth dwarf no longer has the name of the first: 72 names instead of 12. Everybody in an old fortress keeps theirs.
+- A turn with twelve people still takes about 2 thousandths of a second, 21 at the worst (in an emulator at 100 MHz). A save is up to 40 KB.
 - Put right: a story could be about somebody who had died.
 
 ## 0.3.0: Down
