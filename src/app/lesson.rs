@@ -59,7 +59,7 @@ impl App {
     }
 
     /// After the visit: to a floor where a bed can stand.
-    pub(super) fn to_bed_floor(&mut self) {
+    pub(super) fn go_to_bed_floor(&mut self) {
         let w = &self.world;
         let bare = |i: usize| w.tile(i) == Tile::Floor && w.who(i).is_none() && w.heap_at(i).is_none();
         let beside = |i: usize| i > 0 && (w.tile(i - 1) == Tile::Bed || w.tile(i + 1) == Tile::Bed);

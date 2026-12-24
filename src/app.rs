@@ -180,6 +180,8 @@ pub struct App {
     beds: usize,
     /// Which dangers have been shown: somebody on the way, a hard winter.
     told: (bool, bool),
+    /// A key has been pressed: a first fortress waits for that.
+    begun: bool,
     /// When the last lesson was over.
     taught: u32,
     /// Backspace has been pressed once in a lesson.
@@ -247,6 +249,7 @@ impl App {
             from_map: false,
             beds: 0,
             told: (false, false),
+            begun: false,
             taught: 0,
             leaving: false,
             met: (0, 0, 0),
@@ -338,7 +341,7 @@ impl App {
 
     pub fn on_tick(&mut self) {
         // Reading the help or an unstarted game costs no time.
-        if self.paused || self.world.is_over() || matches!(self.page, Page::Help | Page::Tale | Page::Trade | Page::Gate | Page::Warning) || (self.world.lesson == 1 && self.world.tick == 0) {
+        if self.paused || self.world.is_over() || matches!(self.page, Page::Help | Page::Tale | Page::Trade | Page::Gate | Page::Warning) || (self.world.lesson == 1 && !self.begun) {
             return;
         }
         self.status_ms = self.status_ms.saturating_add(self.interval_ms());
@@ -441,6 +444,7 @@ impl App {
     pub fn on_background(&mut self) { self.save_if_dirty(); }
 
     pub fn on_key(&mut self, key: Key) -> Action {
+        self.begun = true;
         self.status.clear();
         self.status_ms = 0;
         let asked = std::mem::take(&mut self.restart_asked);
@@ -760,7 +764,7 @@ impl App {
             k if self.from_map && (k.is_back() || k == Key::Enter) => {
                 self.page = Page::Map;
                 if self.world.lesson > 0 {
-                    self.to_bed_floor();
+                    self.go_to_bed_floor();
                 }
             }
             k if k.is_back() => self.page = Page::Dwarves,

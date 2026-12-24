@@ -1,5 +1,17 @@
 # Changes
 
+## 0.10.0: Something at stake
+
+- **The first minutes teach themselves.** Your first fortress opens on the map, with the cursor on rock that can be dug and a box that names the next key. Six keys later somebody has started to dig, you know one of your people by name, and there is a new bed. Time waits for your first key.
+- **Danger from the third year on.** Slagbacks come up two, three or four at a time, and when there is no more metal they go for people. Gleaners who were sent away too often fetch the others and don't ask. Three winters in four are hard: more food, more wood, more cold.
+- **Always with a warning.** You are told 14 days before slagbacks come, 9 before gleaners, and 30 before a hard winter, on a page that says what helps and how much of it you have. The map counts the days, and `t` shows the page again.
+- A wall across every way out of the caves keeps slagbacks down there.
+- When two or more have died within two years, nobody new comes for a while.
+- Enter on somebody opens their page.
+- The very first order to dig is carried out at once.
+- Put right: a giant mushroom could grow on a slagback or on things that lay in a cave.
+- Measured in the emulator with a fortress in its tenth year: at most 235 KB of memory in use and 256 KB handed out; moving the cursor under 0.03 s, scrolling, a new level or another page 0.06 to 0.17 s.
+
 ## 0.9.0: History
 
 - **The book.** `l` opens the book of your fortress where it is being written. Left and Right turn the pages. Each year has a picture of what somebody will never forget, how many lived there, came and died, and what happened, season by season.

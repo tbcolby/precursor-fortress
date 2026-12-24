@@ -49,9 +49,11 @@ impl Year {
     }
 
     /// The numbers, in words.
-    pub fn text(&self) -> String {
+    pub fn text(&self, running: bool) -> String {
         let mut t = match self.people {
             0 => "Nobody was left at the end of it.".to_string(),
+            1 if running => "One lives here.".to_string(),
+            n if running => format!("{n} people live here."),
             1 => "One was left at the end of it.".to_string(),
             n => format!("{n} people lived here."),
         };
@@ -62,7 +64,7 @@ impl Year {
             t.push_str(&format!(" {} died.", crate::lore::capital(&crate::lore::words(self.died as u32))));
         }
         if self.deepest > 0 {
-            t.push_str(&format!(" The stairs went down to level {}.", self.deepest));
+            t.push_str(&format!(" The stairs {} down to level {}.", if running { "go" } else { "went" }, self.deepest));
         }
         t
     }

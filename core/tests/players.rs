@@ -62,7 +62,7 @@ fn one_game() {
     }
 }
 
-/// `SAVE=dir cargo test warnings -- --ignored`: fortresses a moment before each warning, to look at.
+/// `SAVE=dir cargo test warnings -- --ignored`: fortresses a moment before each warning.
 #[test]
 #[ignore]
 fn warnings() {
@@ -77,6 +77,7 @@ fn warnings() {
             if now && !*done {
                 *done = true;
                 std::fs::write(format!("{to}/{name}.bin"), &before).unwrap();
+                std::fs::write(format!("{to}/{name}.json"), serde_json::to_vec(&World::from_bytes(before.clone()).unwrap().to_saved()).unwrap()).unwrap();
             }
         }
     }

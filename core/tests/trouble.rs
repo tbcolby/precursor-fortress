@@ -221,7 +221,7 @@ fn a_strong_door_holds_them_up_and_traps_close() {
 #[test]
 fn a_slagback_eats_what_the_story_says() {
     let (mut n, mut ate) = (0, 0);
-    for seed in 0..games(15) {
+    for seed in 0..games(60) {
         let Some(mut w) = below(seed) else { continue };
         for i in 0..w.dwarves.len() {
             w.set_job(i, Job::Idle);

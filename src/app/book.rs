@@ -164,6 +164,7 @@ impl App {
             }
         };
         let s = &self.screen;
+        let running = |y: &Year| self.old_book.is_none() && !self.world.is_over() && y.year == self.world.year;
         let ((_, top), (_, bottom)) = s.content_area();
         let lh = s.line_height(GlyphStyle::Regular);
         let columns = s.size().x - 12;
@@ -174,7 +175,7 @@ impl App {
         let picture = scene::H as isize * BIG + 20;
         let room = |y: Option<&Year>| match y {
             None => full,
-            Some(y) => full - lines(&y.text()) - 8 - if y.picture().is_some() { picture + 2 * lh } else { 0 },
+            Some(y) => full - lines(&y.text(running(y))) - 8 - if y.picture().is_some() { picture + 2 * lh } else { 0 },
         };
         let all = history::pages(&chapters, years, high, room);
         self.leaf = self.leaf.min(all.len() - 1);
@@ -216,7 +217,7 @@ impl App {
                 t.get_mut(..1).map(str::make_ascii_uppercase);
                 y = s.para(y, bottom, GlyphStyle::Bold, &format!("{t}.")) + 2;
             }
-            y = s.para(y, bottom, GlyphStyle::Regular, &own.text()) + 6;
+            y = s.para(y, bottom, GlyphStyle::Regular, &own.text(running(own))) + 6;
         }
         let mut season = None;
         for c in &chapters[page.first..page.first + page.lines] {
