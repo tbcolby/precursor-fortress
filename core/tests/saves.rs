@@ -1,0 +1,98 @@
+//! Fortresses saved by every release so far, made by that release's own code.
+mod common;
+
+use common::{check, check_known};
+use fortress_core::*;
+
+fn open(name: &str) -> (Saved, World) {
+    let path = format!("{}/tests/saves/{name}.json", env!("CARGO_MANIFEST_DIR"));
+    let s: Saved = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let w = World::from_saved(&s).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+    (s, w)
+}
+
+#[test]
+fn a_fortress_from_0_2_opens_with_nothing_lost() {
+    for name in ["new", "early", "played", "old", "many"] {
+        let (s, w) = open(&format!("0.2.0/{name}"));
+        // The hill is the same to the last cell, and so are the people and their things.
+        for (i, c) in s.map.chars().enumerate() {
+            assert_eq!(w.tile(i).glyph(), c, "{name}: {:?}", xyz(i));
+            assert!(w.is_known(i));
+        }
+        let marks: Vec<u16> = w.orders().to_vec();
+        assert_eq!(marks, s.marks, "{name}");
+        assert_eq!(w.resources, s.resources);
+        assert_eq!(w.chapters().iter().cloned().collect::<Vec<_>>(), s.chapters);
+        assert_eq!(w.messages().iter().cloned().collect::<Vec<_>>(), s.messages);
+        assert_eq!((w.year, w.season, w.day, w.tick, w.best), (s.year, s.season, s.day, s.tick, s.best));
+        assert_eq!((w.goals_met(), w.cat), (s.goals_met as usize, s.cat));
+        assert_eq!(w.tale().is_some(), s.tale.is_some());
+        assert_eq!(w.dwarves.len(), s.dwarves.len());
+        for (a, b) in w.dwarves.iter().zip(&s.dwarves) {
+            assert_eq!((a.x, a.y, a.z, a.job, a.activity), (b.x, b.y, 0, b.job, b.activity));
+            assert_eq!((a.happiness, a.hunger, a.energy, a.health), (b.happiness, b.hunger, b.energy, b.health));
+            assert_eq!((a.dug, a.felled, &a.known_for), (b.dug, b.felled, &b.known_for));
+        }
+        // There is something to look for below, the same each time it is opened.
+        assert_eq!(w, open(&format!("0.2.0/{name}")).1);
+        assert_eq!(w.deepest(), 0);
+        assert!((LEVEL..CELLS).any(|i| w.tile(i) == Tile::Water) && !w.creatures.is_empty());
+        assert!(w.goal().is_some(), "a new goal even for those who had met them all");
+    }
+}
+
+#[test]
+fn a_fortress_from_0_2_goes_on_and_down() {
+    for name in ["new", "early", "played", "old", "many"] {
+        let (_, mut w) = open(&format!("0.2.0/{name}"));
+        for i in 0..w.dwarves.len() {
+            w.set_job(i, if i % 2 == 0 { Job::Mining } else { Job::Farming });
+        }
+        w.order_stairs(cell(20, 26, 0));
+        for t in 0..3_000 {
+            w.step();
+            if t % 100 == 0 {
+                check(&w);
+            }
+        }
+        assert!(w.deepest() >= 1, "{name}");
+        check_known(&w);
+        let text = serde_json::to_string(&w.to_saved()).unwrap();
+        assert_eq!(World::from_saved(&serde_json::from_str(&text).unwrap()).unwrap(), w);
+    }
+}
+
+#[test]
+fn a_fallen_fortress_from_0_2_stays_fallen() {
+    let (_, w) = open("0.2.0/fallen");
+    assert!(w.is_over());
+}
+
+#[test]
+fn a_damaged_save_is_refused_and_never_panics() {
+    let (_, mut w) = open("0.2.0/played");
+    w.order_stairs(cell(20, 26, 0));
+    for _ in 0..500 {
+        w.step();
+    }
+    let good = serde_json::to_string(&w.to_saved()).unwrap();
+    let mut d = common::Dice(5);
+    let mut opened = 0;
+    for _ in 0..3_000 {
+        let mut b = good.clone().into_bytes();
+        for _ in 0..1 + d.below(3) {
+            let i = d.below(b.len());
+            b[i] = b" 0129\"[]{},:^Xyn-"[d.below(17)];
+        }
+        if let Ok(s) = serde_json::from_slice::<Saved>(&b) {
+            if let Ok(mut w) = World::from_saved(&s) {
+                opened += 1;
+                for _ in 0..40 {
+                    w.step();
+                }
+            }
+        }
+    }
+    assert!(opened > 50, "{opened}");
+}

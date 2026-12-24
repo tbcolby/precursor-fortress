@@ -3,8 +3,11 @@
 
 use fortress_core::tale::{Tale, QUIRKS};
 use fortress_core::world::{Legend, Saved};
-use fortress_core::draw::{map_rects, CELL_H, CELL_W};
-use fortress_core::{build_cost, scroll_origin, Designation, Job, Tile, World, GOALS, MAP_H, MAP_W, MAX_DWARVES};
+use fortress_core::art;
+use fortress_core::canvas::{Canvas, Sprite};
+use fortress_core::deep::stone;
+use fortress_core::draw::{self, View};
+use fortress_core::{build_cost, cell, Designation, Job, Tile, World, GOALS, LEVELS, MAP_H, MAP_W, MAX_DWARVES};
 use gam::menu::{PixelColor, Point};
 use gam::GlyphStyle;
 use precursor_appkit::keys::Key;
@@ -17,14 +20,21 @@ const STATE_KEY: &str = "fortress";
 /// The fortresses that fell or were abandoned.
 const LEGENDS_KEY: &str = "legends";
 const MAX_LEGENDS: usize = 20;
-/// Also save every this many ticks while playing (20 minutes at 2 s per tick).
+/// Also save every this many ticks while playing: at most ten minutes are ever lost.
 const AUTOSAVE_TICKS: u32 = 600;
 
 const BUILD_OPTIONS: [Tile; 7] =
     [Tile::Bed, Tile::Table, Tile::Chair, Tile::Door, Tile::Wall, Tile::Barrel, Tile::Anvil];
 
-/// Ticks per pump beat that F steps through.
-const SPEEDS: [u32; 3] = [1, 4, 12];
+/// What F steps through: the name, milliseconds between two beats, turns of the world in a beat.
+const SPEEDS: [(&str, usize, u32); 3] = [("", 1000, 1), ("x4", 250, 1), ("x12", 250, 3)];
+
+/// The picture changes from one level to the next at most this often, held key or not: nothing
+/// large may go from dark to light and back more than three times a second.
+const LEVEL_MS: u64 = 170;
+
+/// How long a line about your last key stays before the news comes back.
+const STATUS_MS: usize = 5000;
 
 /// The build menu's last row.
 const TAKE_DOWN: &str = "Take down what is here";
@@ -57,6 +67,15 @@ pub struct App {
     page: Page,
     cx: usize,
     cy: usize,
+    /// The level you look at.
+    cz: usize,
+    /// One corner of a block to dig, while the other is being chosen.
+    corner: Option<(usize, usize)>,
+    /// The map as it is drawn, kept so that it needn't be made anew for each picture.
+    canvas: Canvas,
+    tt: ticktimer_server::Ticktimer,
+    level_at: u64,
+    help_page: usize,
     origin: (usize, usize),
     dwarf: usize,
     build: ListState,
@@ -67,8 +86,8 @@ pub struct App {
     /// N was pressed once; a second N starts over.
     restart_asked: bool,
     status: String,
-    /// Beats the status line has been up; it gives way to the news after a few.
-    status_beats: u8,
+    /// How long the status line has been up.
+    status_ms: usize,
     dirty: bool,
     last_save_tick: u32,
     /// Stored data couldn't be used; never overwrite it.
@@ -103,6 +122,12 @@ impl App {
             page: Page::Help,
             cx: MAP_W / 2,
             cy: 8,
+            cz: 0,
+            corner: None,
+            canvas: Canvas::new(1, 1),
+            tt: ticktimer_server::Ticktimer::new().expect("couldn't connect to ticktimer"),
+            level_at: 0,
+            help_page: 0,
             origin: (0, 0),
             dwarf: 0,
             build: ListState::default(),
@@ -111,7 +136,7 @@ impl App {
             speed: 0,
             restart_asked: false,
             status: String::new(),
-            status_beats: 0,
+            status_ms: 0,
             dirty: false,
             last_save_tick: 0,
             read_only: false,
@@ -150,6 +175,8 @@ impl App {
                     self.world = w;
                     self.page = Page::Map;
                     self.dwarf = 0;
+                    self.cz = 0;
+                    self.corner = None;
                     self.status.clear();
                 }
                 Err(e) => {
@@ -199,16 +226,19 @@ impl App {
         }
     }
 
+    /// How often [`on_tick`](Self::on_tick) wants to be called. Ask again after every key.
+    pub fn interval_ms(&self) -> usize { SPEEDS[self.speed].1 }
+
     pub fn on_tick(&mut self) {
         // Reading the help or an unstarted game costs no time.
         if self.paused || self.world.is_over() || matches!(self.page, Page::Help | Page::Tale) {
             return;
         }
-        self.status_beats = self.status_beats.saturating_add(1);
-        if self.status_beats > 2 {
+        self.status_ms = self.status_ms.saturating_add(self.interval_ms());
+        if self.status_ms > STATUS_MS && self.corner.is_none() {
             self.status.clear();
         }
-        for _ in 0..SPEEDS[self.speed] {
+        for _ in 0..SPEEDS[self.speed].2 {
             self.world.step();
             if self.world.tale().is_some() && self.page == Page::Map {
                 // Something is happening, and it waits for you.
@@ -244,7 +274,7 @@ impl App {
 
     pub fn on_key(&mut self, key: Key) -> Action {
         self.status.clear();
-        self.status_beats = 0;
+        self.status_ms = 0;
         let asked = std::mem::take(&mut self.restart_asked);
         if self.world.is_over() {
             // Its book can still be read.
@@ -267,8 +297,11 @@ impl App {
             Page::Log | Page::News => self.key_log(key),
             Page::Tale => self.key_tale(key),
             Page::Help => {
-                if key.is_back() || matches!(key, Key::Enter | Key::Char(' ')) {
-                    self.page = Page::Map;
+                match key {
+                    Key::Right | Key::Down => self.help_page = 1,
+                    Key::Left | Key::Up => self.help_page = 0,
+                    k if k.is_back() || matches!(k, Key::Enter | Key::Char(' ')) => self.page = Page::Map,
+                    _ => {}
                 }
             }
         }
@@ -288,7 +321,9 @@ impl App {
         self.page = Page::Help;
         self.dwarf = 0;
         self.paused = false;
-        (self.cx, self.cy) = (MAP_W / 2, 8);
+        self.corner = None;
+        self.help_page = 0;
+        (self.cx, self.cy, self.cz) = (MAP_W / 2, 8, 0);
     }
 
     fn key_fallen(&mut self, key: Key) -> Action {
@@ -304,6 +339,10 @@ impl App {
 
     fn key_map(&mut self, key: Key, restart_asked: bool) -> Action {
         match key {
+            k if k.is_back() && self.corner.is_some() => {
+                self.corner = None;
+                self.status = "Never mind.".into();
+            }
             k if k.is_back() => {
                 self.save_if_dirty();
                 return Action::Leave;
@@ -312,10 +351,24 @@ impl App {
             Key::Down => self.cy = (self.cy + 1).min(MAP_H - 1),
             Key::Left => self.cx = self.cx.saturating_sub(1),
             Key::Right => self.cx = (self.cx + 1).min(MAP_W - 1),
-            Key::F(1) => self.page = Page::Help,
+            Key::F(1) => self.open_help(),
+            Key::F(2) => self.look(-1),
+            Key::F(3) => self.look(1),
             Key::Enter => self.mark(),
             Key::Char(c) => match c.to_ascii_lowercase() {
                 'm' => self.mark(),
+                ',' | '<' => self.look(-1),
+                '.' | '>' => self.look(1),
+                'g' => self.mark_stairs(),
+                'r' => {
+                    if self.corner.is_some() {
+                        self.mark();
+                    } else {
+                        self.corner = Some((self.cx, self.cy));
+                        self.status = "Go to the other corner, then press Enter.".into();
+                    }
+                }
+                'c' => self.go_to_dwarf(),
                 'b' => {
                     self.build = ListState::default();
                     self.page = Page::Build;
@@ -354,7 +407,7 @@ impl App {
                 'f' => {
                     self.speed = (self.speed + 1) % SPEEDS.len();
                     self.paused = false;
-                    self.status = format!("Speed x{}", SPEEDS[self.speed]);
+                    self.status = ["Time runs at its own pace.", "Four times as fast.", "Twelve times as fast."][self.speed].into();
                 }
                 'n' => {
                     if restart_asked {
@@ -364,7 +417,7 @@ impl App {
                         self.status = "Abandon this fortress for a new one? N again.".into();
                     }
                 }
-                '?' => self.page = Page::Help,
+                '?' => self.open_help(),
                 _ => {}
             },
             _ => {}
@@ -372,21 +425,95 @@ impl App {
         Action::Stay
     }
 
+    fn open_help(&mut self) {
+        self.help_page = 0;
+        self.page = Page::Help;
+    }
+
+    fn here(&self) -> usize { cell(self.cx, self.cy, self.cz) }
+
+    /// Look at the level above or below.
+    fn look(&mut self, by: isize) {
+        let to = self.cz.saturating_add_signed(by);
+        if by > 0 && to > self.world.deepest() {
+            self.status =
+                if to < LEVELS { "Nobody has been deeper. Press G to cut stairs down." } else { "There is nothing below this." }.into();
+            return;
+        }
+        if to == self.cz {
+            self.status = "This is the top.".into();
+            return;
+        }
+        let since = self.tt.elapsed_ms().saturating_sub(self.level_at);
+        if since < LEVEL_MS {
+            // A page can't wait, so there a key that comes too soon doesn't count.
+            if cfg!(target_family = "wasm") {
+                return;
+            }
+            self.tt.sleep_ms((LEVEL_MS - since) as usize).ok();
+        }
+        self.level_at = self.tt.elapsed_ms();
+        self.cz = to;
+        self.corner = None;
+        self.status = if to == 0 { "The hill.".into() } else { format!("Level {to}: {}.", stone(to)) };
+    }
+
+    /// From one dwarf to the next, wherever they are.
+    fn go_to_dwarf(&mut self) {
+        let w = &self.world;
+        let n = w.dwarves.len();
+        let i = w.who(self.here()).map_or(self.dwarf, |i| i + 1) % n.max(1);
+        let Some(d) = w.dwarves.get(i) else { return };
+        self.dwarf = i;
+        (self.cx, self.cy, self.cz) = (d.x as usize, d.y as usize, d.z as usize);
+        self.corner = None;
+        self.status = format!("{}: {}.", d.name(), d.doing().to_lowercase());
+    }
+
+    /// What to say about an order just given.
+    fn ordered(&self, what: String) -> String {
+        if !self.world.dwarves.iter().any(|d| d.job == Job::Mining) {
+            "Marked, but nobody is a miner. Press D.".into()
+        } else if self.corner.is_none() && !self.world.in_touch(self.here()) {
+            "Marked. Somebody has to dig a way there first.".into()
+        } else {
+            what
+        }
+    }
+
+    fn mark_stairs(&mut self) {
+        self.dirty = true;
+        self.status = match self.world.order_stairs(self.here()) {
+            Designation::Marked => self.ordered(format!("A miner will cut stairs down to level {}.", self.cz + 1)),
+            Designation::Unmarked => "Order called off.".into(),
+            Designation::Invalid => "Stairs need rock, a bare floor or other stairs.".into(),
+            Designation::NoDeeper if self.cz + 1 >= LEVELS => "There is nothing below this.".into(),
+            Designation::NoDeeper => "Something is in the way on the level below.".into(),
+            Designation::Already => "Stairs go down here already. Look with the full stop key.".into(),
+        };
+    }
+
     fn mark(&mut self) {
-        match self.world.designate_mine(self.cx, self.cy) {
+        if let Some(corner) = self.corner.take() {
+            self.dirty = true;
+            self.status = match self.world.order_block(corner, (self.cx, self.cy), self.cz) {
+                (0, _) => "There is nothing to dig in there.".into(),
+                (1, true) => self.ordered("One cell marked for digging.".into()),
+                (n, true) => self.ordered(format!("{n} cells marked for digging.")),
+                (_, false) => "Orders called off.".into(),
+            };
+            return;
+        }
+        match self.world.order_dig(self.here()) {
             Designation::Marked => {
                 self.dirty = true;
-                self.status = if self.world.dwarves.iter().any(|d| d.job == Job::Mining) {
-                    "Marked for digging.".into()
-                } else {
-                    "Marked, but nobody is a miner. Press D.".into()
-                };
+                self.status = self.ordered("Marked for digging.".into());
             }
             Designation::Unmarked => {
                 self.dirty = true;
-                self.status = "Dig order cancelled.".into();
+                self.status = "Order called off.".into();
             }
-            Designation::Invalid => self.status = "Only rock and ore can be dug.".into(),
+            _ => self.status = "Only rock can be dug, and what is in it.".into(),
         }
     }
 
@@ -398,7 +525,16 @@ impl App {
             Key::Down => self.dwarf = (self.dwarf + 1).min(n.saturating_sub(1)),
             Key::Enter if n > 0 => self.page = Page::Detail,
             Key::Char(c @ '1'..='4') => self.give_job(c),
+            Key::Char('c' | 'C') => self.show_dwarf(),
             _ => {}
+        }
+    }
+
+    /// To the map, with the cursor on the dwarf picked in the list.
+    fn show_dwarf(&mut self) {
+        if let Some(d) = self.world.dwarves.get(self.dwarf) {
+            (self.cx, self.cy, self.cz) = (d.x as usize, d.y as usize, d.z as usize);
+            self.page = Page::Map;
         }
     }
 
@@ -408,6 +544,7 @@ impl App {
             Key::Up => self.dwarf = self.dwarf.saturating_sub(1),
             Key::Down => self.dwarf = (self.dwarf + 1).min(self.world.dwarves.len().saturating_sub(1)),
             Key::Char(c @ '1'..='4') => self.give_job(c),
+            Key::Char('c' | 'C') => self.show_dwarf(),
             _ => {}
         }
     }
@@ -426,7 +563,7 @@ impl App {
             Key::Enter => {
                 self.page = Page::Map;
                 let Some(&tile) = BUILD_OPTIONS.get(self.build.selected) else {
-                    self.status = if self.world.dismantle(self.cx, self.cy) {
+                    self.status = if self.world.dismantle_at(self.here()) {
                         self.dirty = true;
                         "Taken down.".into()
                     } else {
@@ -434,7 +571,7 @@ impl App {
                     };
                     return;
                 };
-                match self.world.build(self.cx, self.cy, tile) {
+                match self.world.build_at(self.here(), tile) {
                     Ok(()) => {
                         self.dirty = true;
                         self.status = format!("{} built.", tile.name());
@@ -683,60 +820,75 @@ impl App {
     fn draw_map(&mut self) {
         let s = &self.screen;
         let w = &self.world;
-        let run = match (self.paused, SPEEDS[self.speed]) {
+        let run = match (self.paused, SPEEDS[self.speed].0) {
             (true, _) => " · paused".to_string(),
-            (_, 1) => String::new(),
-            (_, n) => format!(" · x{n}"),
+            (_, "") => String::new(),
+            (_, n) => format!(" · {n}"),
         };
         let mut y = s.header(&format!("{} · {} {}, year {}{}", w.name(), w.season.name(), w.day, w.year, run)) - 2;
-        let mark = if w.is_marked(self.cx, self.cy) { " (to dig)" } else { "" };
-        let here = match w.dwarf_at(self.cx, self.cy) {
-            Some(i) => w.dwarves[i].name().to_string(),
-            None => format!("{}{}", w.get(self.cx, self.cy).name(), mark),
-        };
-        let bottom = s.footer(&format!("{here}: M dig · B build · D dwarves · L log · ? help")) + 2;
+        let level = if self.cz == 0 { "The hill".to_string() } else { format!("Level {}", self.cz) };
+        s.text_right(Point::new(s.size().x - 5, 4), 60, GlyphStyle::Regular, &level);
+        let bottom = s.footer(&self.hint()) + 2;
 
-        let lh = s.line_height(GlyphStyle::Small) - 3;
+        // The stores, each with its sign.
         let r = &w.resources;
+        let lh = s.line_height(GlyphStyle::Small) - 3;
+        let each = s.size().x / 7;
+        for (k, (n, sign)) in [r.stone, r.wood, r.food, r.drinks, r.ore, r.metal, r.gems].into_iter().zip(&art::STORES).enumerate() {
+            let x = 4 + k as isize * each;
+            let mut c = Canvas::new(11, 11);
+            c.put(sign, 0, 0);
+            c.dark(|(x0, y0, x1, y1)| {
+                s.fill(Point::new(x + x0 as isize, y + 1 + y0 as isize), Point::new(x + x1 as isize, y + 1 + y1 as isize), PixelColor::Dark)
+            });
+            s.text_in(Point::new(x + 14, y), Point::new(x + each - 1, y + lh), GlyphStyle::Small, &short(n));
+        }
+        y += lh;
         let mut line = |text: &str| {
             s.text_in(Point::new(4, y), Point::new(s.size().x - 2, y + lh), GlyphStyle::Small, text);
             y += lh;
         };
-        line(&format!(
-            "Stone {} · Wood {} · Food {} · Ore {} · Metal {} · Drink {}",
-            short(r.stone), short(r.wood), short(r.food), short(r.ore), short(r.metal), short(r.drinks)
-        ));
         line(&w.goal().map_or(format!("Score {} · every goal met", w.fortress_score()), |g| format!("Score {} · {}", w.fortress_score(), g.text)));
         line(if self.status.is_empty() { w.messages().back().map_or("", |m| m.as_str()) } else { &self.status });
         y += 2;
 
-        // As much of the map as fits, following the cursor; on a Precursor that is all of it.
         let (width, height) = (s.size().x as i32, (bottom - y) as i32);
-        let cw = (width / MAP_W as i32).max(CELL_W);
-        let ch = (height / MAP_H as i32).clamp(CELL_H, 16);
-        let cols = ((width / cw).max(1) as usize).min(MAP_W);
-        let rows = ((height / ch).max(1) as usize).min(MAP_H);
-        self.origin.0 = scroll_origin(self.cx, self.origin.0, cols, MAP_W);
-        self.origin.1 = scroll_origin(self.cy, self.origin.1, rows, MAP_H);
-        let ox = (s.size().x - cols as isize * cw as isize) / 2;
-        let rect = |(x0, y0, x1, y1): (i32, i32, i32, i32)| {
-            (Point::new(ox + x0 as isize, y + y0 as isize), Point::new(ox + x1 as isize, y + y1 as isize))
-        };
-        s.fill_rects(map_rects(w, self.origin, cols, rows, cw, ch).into_iter().map(rect), PixelColor::Dark);
+        let height = height - height % draw::TILE;
+        if (self.canvas.w, self.canvas.h) != (width, height) {
+            self.canvas = Canvas::new(width, height);
+        }
+        let (cols, rows) = draw::fits(width, height);
+        self.origin = (draw::follow(self.cx, self.origin.0, cols, MAP_W), draw::follow(self.cy, self.origin.1, rows, MAP_H));
+        let view = View { z: self.cz, origin: self.origin, cursor: (self.cx, self.cy), corner: self.corner };
+        draw::map(&mut self.canvas, w, &view);
+        self.canvas.dark(|(x0, y0, x1, y1)| {
+            s.fill(Point::new(x0 as isize, y + y0 as isize), Point::new(x1 as isize, y + y1 as isize), PixelColor::Dark)
+        });
+    }
 
-        // The cursor: a dark frame around the cell with a light one inside, so it shows on wall and floor alike.
-        let (x0, y0) = ((self.cx - self.origin.0) as i32 * cw, (self.cy - self.origin.1) as i32 * ch);
-        let (a, b) = rect((x0, y0, x0 + cw - 1, y0 + ch - 1));
-        let ring = |d: isize| {
-            [
-                (Point::new(a.x - d, a.y - d), Point::new(b.x + d, a.y - d)),
-                (Point::new(a.x - d, b.y + d), Point::new(b.x + d, b.y + d)),
-                (Point::new(a.x - d, a.y - d), Point::new(a.x - d, b.y + d)),
-                (Point::new(b.x + d, a.y - d), Point::new(b.x + d, b.y + d)),
-            ]
+    /// What is under the cursor, and what can be done about it.
+    fn hint(&self) -> String {
+        let w = &self.world;
+        let i = self.here();
+        if self.corner.is_some() {
+            return "Arrows: other corner · ⏎ dig all of it · Backspace no".into();
+        }
+        if let Some(d) = w.who(i) {
+            return format!("{}, {}: {} · D dwarves", d_name(w, d), w.dwarves[d].mood(), w.dwarves[d].doing().to_lowercase());
+        }
+        if let Some(c) = w.creature_at(i).filter(|_| w.is_known(i)) {
+            return format!("A {}. {}", c.kind.name(), c.kind.about());
+        }
+        let t = w.looks_like(i);
+        let name = if w.is_order(i) { "To dig" } else { t.name() };
+        let what = match t {
+            _ if w.is_order(i) => "M call it off",
+            Tile::Rock | Tile::Ore | Tile::Gem => "M dig · R block · G stairs",
+            Tile::Floor | Tile::Cave => "B build · G stairs down",
+            Tile::Stairs => ", up · . down · G deeper",
+            _ => "B build · D dwarves",
         };
-        s.fill_rects(ring(1), PixelColor::Light);
-        s.fill_rects([ring(2), ring(3)].concat(), PixelColor::Dark);
+        format!("{name}: {what} · ? help")
     }
 
     fn draw_dwarves(&mut self) {
@@ -786,7 +938,7 @@ impl App {
     fn draw_build(&mut self) {
         let s = &self.screen;
         let w = &self.world;
-        let top = s.header(&format!("Build here: {}", w.get(self.cx, self.cy).name().to_lowercase()));
+        let top = s.header(&format!("Build here: {}", w.looks_like(self.here()).name().to_lowercase()));
         let bottom = s.footer("↑↓ pick · ⏎ build · Backspace back");
         let items: Vec<String> = BUILD_OPTIONS
             .iter()
@@ -829,10 +981,53 @@ impl App {
         }
     }
 
+    /// What the pictures on the map are.
+    fn draw_legend(&self) {
+        let s = &self.screen;
+        let top = s.header("What is what");
+        let bottom = s.footer("← keys · ⏎ to the map");
+        let mut y = top + 6;
+        let half = s.size().x / 2;
+        for (k, (name, sprite)) in draw::LEGEND.iter().enumerate() {
+            let x = 8 + (k as isize % 2) * half;
+            self.sprite(sprite, x, y, 1);
+            s.text_in(Point::new(x + 24, y + 1), Point::new(x + half - 10, y + 17), GlyphStyle::Regular, name);
+            if k % 2 == 1 {
+                y += 22;
+            }
+        }
+        y = s.para(
+            y + 6,
+            bottom,
+            GlyphStyle::Regular,
+            "Brick is wall. Black with light on it is water: dig beside it and it comes in. The deeper, the darker the rock, and the longer it takes.",
+        );
+        y = s.para(
+            y + 4,
+            bottom,
+            GlyphStyle::Regular,
+            "The strip at the right is the hill from the side, with a box for each level. The thick box is the one you see. A dash is a dwarf, a cross is work to do.",
+        );
+        s.para(y + 4, bottom, GlyphStyle::Regular, "Rock can hide a cave. You only know when somebody breaks in.");
+    }
+
+    /// One picture, `big` times its size.
+    fn sprite(&self, sprite: &Sprite, x: isize, y: isize, big: isize) {
+        let mut c = Canvas::new(16, 16);
+        c.put(sprite, 0, 0);
+        c.dark(|(x0, y0, x1, y1)| {
+            let at = |v: i32| v as isize * big;
+            self.screen.fill(Point::new(x + at(x0), y + at(y0)), Point::new(x + at(x1 + 1) - 1, y + at(y1 + 1) - 1), PixelColor::Dark)
+        });
+    }
+
     fn draw_help(&mut self) {
+        if self.help_page == 1 {
+            return self.draw_legend();
+        }
         let s = &self.screen;
         let top = s.header(&self.world.name());
-        let bottom = s.footer(if self.world.tick == 0 { "⏎ start" } else { "⏎ back to the map" });
+        let bottom = s.footer(if self.world.tick == 0 { "⏎ start · → what is what" } else { "⏎ back to the map · → what is what" });
         let mut y = top;
         if !self.status.is_empty() {
             y = s.para(y, bottom, GlyphStyle::Bold, &self.status);
@@ -844,8 +1039,12 @@ impl App {
         }
         for (key, what) in [
             ("Arrows", "move the cursor"),
+            (", and .", "look one level up or down"),
             ("M or Enter", "mark rock to dig, or unmark it"),
+            ("R", "mark a block: go to the other corner"),
+            ("G", "cut stairs down from here"),
             ("D", "dwarves: see them, give them jobs"),
+            ("C", "find the next dwarf on the map"),
             ("B", "build, or take something down"),
             ("S", "smelt 3 ore into 2 metal"),
             ("W", "brew 5 food into 8 drinks"),
@@ -868,11 +1067,13 @@ impl App {
             y + 6,
             bottom,
             GlyphStyle::Regular,
-            "Black is wall, striped is rock, diamonds are ore. Miners dig what you mark, farmers grow food except in winter. \
-             Spare beds bring migrants. With no food, dwarves starve. Time runs only while this app is in front.",
+            "Miners dig what you mark. Farmers grow food, except in winter. Spare beds bring migrants. With no food, dwarves starve. \
+             Time runs only while this app is in front.",
         );
     }
 }
+
+fn d_name(w: &World, i: usize) -> &'static str { w.dwarves[i].name() }
 
 /// A stock small enough for the top line: 950, 12k.
 fn short(n: u32) -> String {

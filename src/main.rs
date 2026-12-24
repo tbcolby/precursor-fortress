@@ -12,9 +12,6 @@ use precursor_appkit::{app as kit, keys, pump, rng, store};
 /// xous-names server name. Any unique string; NOT the GAM app name.
 const SERVER_NAME: &str = "_Fortress_";
 
-/// Milliseconds of real time per simulation tick while the app is in front.
-const TICK_MS: usize = 2000;
-
 #[derive(Debug, num_derive::FromPrimitive, num_derive::ToPrimitive)]
 pub(crate) enum AppOp {
     Redraw = 0,
@@ -50,9 +47,10 @@ fn main() -> ! {
     let trng = rng::Trng::new(&xns).expect("TRNG unavailable");
     let store = store::Store::open("fortress");
     store::watch_bases(xous::connect(sid).unwrap(), AppOp::BasisChanged.to_usize().unwrap());
-    let pump = pump::Pump::spawn(xous::connect(sid).unwrap(), AppOp::Tick.to_usize().unwrap(), TICK_MS);
+    let pump = pump::Pump::spawn(xous::connect(sid).unwrap(), AppOp::Tick.to_usize().unwrap(), 1000);
 
     let mut app = app::App::new(reg.screen.buffered(), store, trng);
+    let mut interval = 1000;
 
     loop {
         let msg = xous::receive_message(sid).unwrap();
@@ -69,6 +67,11 @@ fn main() -> ! {
                     }
                 }
                 app.draw();
+                // F changes how fast time runs.
+                if app.interval_ms() != interval {
+                    interval = app.interval_ms();
+                    pump.set_interval(interval);
+                }
             }),
             Some(AppOp::FocusChange) => xous::msg_scalar_unpack!(msg, code, _, _, _, {
                 app.screen().invalidate();

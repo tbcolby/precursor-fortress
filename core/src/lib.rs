@@ -1,12 +1,17 @@
 //! Pure logic for the fortress sim. No Xous dependencies.
 
+pub mod art;
+pub mod canvas;
+pub mod deep;
 pub mod draw;
+pub mod life;
+pub mod path;
 pub mod tale;
 pub mod tile;
 pub mod world;
 
 pub use tile::Tile;
 pub use world::{
-    build_cost, scroll_origin, Activity, BuildError, Designation, Dwarf, Goal, Job, LoadError, Progress, Resources, Saved, Season,
-    World, DAYS_PER_SEASON, GOALS, MAP_H, MAP_W, MAX_DWARVES, RES_CAP, TICKS_PER_DAY,
+    build_cost, cell, scroll_origin, xyz, Activity, BuildError, Designation, Dwarf, Errand, Goal, Job, LoadError, Progress, Resources, Saved, Season,
+    World, CELLS, DAYS_PER_SEASON, GOALS, LEVEL, LEVELS, MAP_H, MAP_W, MAX_DWARVES, RES_CAP, TICKS_PER_DAY,
 };

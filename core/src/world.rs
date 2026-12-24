@@ -7,6 +7,9 @@
 //! seeded from the hardware TRNG by the shell and stored in the save, so
 //! tests and replays are deterministic.
 
+use crate::deep;
+use crate::life::{Creature, Kind, Wet, MAX_WET};
+use crate::path::{step, Finder};
 use crate::tale::{self, Pending, TALES};
 use crate::tile::Tile;
 use serde::{Deserialize, Serialize};
@@ -14,13 +17,19 @@ use std::collections::VecDeque;
 
 pub const MAP_W: usize = 40;
 pub const MAP_H: usize = 30;
+/// Level 0 is the hill itself, the last one is the bottom.
+pub const LEVELS: usize = 12;
+/// Cells on one level, and in the whole world.
+pub const LEVEL: usize = MAP_W * MAP_H;
+pub const CELLS: usize = LEVEL * LEVELS;
 /// No resource ever exceeds this.
 pub const RES_CAP: u32 = 99_999;
 pub const MAX_DWARVES: usize = 12;
 pub const TICKS_PER_DAY: u32 = 10;
 pub const DAYS_PER_SEASON: u8 = 30;
 pub const MAX_MESSAGES: usize = 50;
-pub const SAVE_VERSION: u32 = 1;
+/// 1: a single level (before 0.3).
+pub const SAVE_VERSION: u32 = 2;
 /// Highest value of any dwarf stat or skill.
 pub const STAT_MAX: u8 = 100;
 pub const SKILL_MAX: u8 = 20;
@@ -34,8 +43,9 @@ pub struct Goal {
     pub how: &'static str,
 }
 
-/// Met one after another; the last ones take years.
-pub const GOALS: [Goal; 10] = [
+/// Where a goal stands in this list is its number in the save, so new ones go to the end.
+/// They are met in the order of [`ORDER`]; the last ones take years.
+pub const GOALS: [Goal; 13] = [
     Goal { text: "Give a dwarf the mining job", how: "Press D, pick a dwarf, press 2." },
     Goal { text: "Dig out 5 tiles of rock", how: "Put the cursor on rock beside a tunnel and press M." },
     Goal { text: "Have 8 beds", how: "Press B on bare floor. Woodcutters bring the wood." },
@@ -46,7 +56,24 @@ pub const GOALS: [Goal; 10] = [
     Goal { text: "Reach a score of 3,000", how: "Dig, build, smelt and brew." },
     Goal { text: "Fill the fortress: 12 dwarves", how: "It takes 12 beds." },
     Goal { text: "Reach a score of 6,000", how: "Metal is worth the most." },
+    Goal { text: "Dig down to level 2", how: "Press G on a floor or on stairs. A miner cuts the way down." },
+    Goal { text: "Find out what is on level 4", how: "Go down to level 4, then dig sideways until it gets dark." },
+    Goal { text: "Reach the bottom, level 11", how: "Down and down. Look out for hooked jaws." },
 ];
+const ORDER: [u8; GOALS.len()] = [0, 1, 10, 3, 2, 11, 4, 5, 6, 7, 8, 9, 12];
+
+/// Things that happen once and are then known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Found {
+    Bitten = 0,
+    Flood,
+    CaveHigh,
+    CaveLow,
+    Sea,
+    Road,
+    Gem,
+    Bottom,
+}
 
 pub const NAMES: [&str; 12] =
     ["Odda", "Brum", "Tilde", "Karv", "Wenna", "Orsk", "Pell", "Runa", "Gorm", "Hesk", "Marl", "Ysolde"];
@@ -111,6 +138,19 @@ impl Job {
     fn first_progress(self) -> Progress { if self == Job::Farming { Progress::Walking } else { Progress::Waiting } }
 }
 
+/// What a dwarf has set out to do.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Errand {
+    #[default]
+    None,
+    /// Dig out this cell, or cut stairs there. Nobody else sets out for the same one.
+    Dig(u16),
+    Farm(u16),
+    Cut(u16),
+    /// Away from something with teeth, for so many turns.
+    Flee(u8),
+}
+
 /// How the current job is going.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Progress {
@@ -146,12 +186,36 @@ pub struct Dwarf {
     /// What people say about them.
     #[serde(default)]
     pub known_for: String,
+    // Since 0.3.
+    /// The level they are on.
+    #[serde(default)]
+    pub z: u8,
+    #[serde(default)]
+    pub errand: Errand,
+    /// The way there, a letter a step, the next one last.
+    #[serde(default)]
+    pub route: String,
+    /// Turns before looking for work again.
+    #[serde(default)]
+    pub rest: u8,
+    /// Work done on the cell in hand. Deep rock takes more of it.
+    #[serde(default)]
+    pub effort: u8,
+    /// The deepest level they have stood on.
+    #[serde(default)]
+    pub deepest: u8,
 }
 
 impl Dwarf {
     pub fn name(&self) -> &'static str { name_of(self.name) }
 
+    /// The cell they stand on.
+    pub fn at(&self) -> usize { cell(self.x as usize, self.y as usize, self.z as usize) }
+
     pub fn doing(&self) -> &'static str {
+        if let Errand::Flee(_) = self.errand {
+            return "Running away";
+        }
         match self.activity {
             Activity::Eating(_) => "Eating",
             Activity::Sleeping => "Sleeping",
@@ -179,18 +243,27 @@ impl Dwarf {
         if self.felled > 0 {
             parts.push(format!("felled {} tree{}", self.felled, if self.felled == 1 { "" } else { "s" }));
         }
+        if self.deepest > 0 {
+            parts.push(format!("been down to level {}", self.deepest));
+        }
+        let parts = match parts.len() {
+            3 => format!("{}, {} and {}", parts[0], parts[1], parts[2]),
+            _ => parts.join(" and "),
+        };
         match (parts.is_empty(), self.known_for.is_empty()) {
             (true, true) => String::new(),
-            (false, true) => format!("Has {}.", parts.join(" and ")),
+            (false, true) => format!("Has {parts}."),
             (true, false) => format!("Known for {}.", self.known_for),
-            (false, false) => format!("Has {}. Known for {}.", parts.join(" and "), self.known_for),
+            (false, false) => format!("Has {parts}. Known for {}.", self.known_for),
         }
     }
 
     /// One word for how they are, worst news first.
     pub fn mood(&self) -> &'static str {
-        if self.health < 50 {
+        if self.health < 50 && self.hunger > 80 {
             "starving"
+        } else if self.health < 70 && self.hunger <= 80 {
+            "hurt"
         } else if self.hunger > 80 {
             "hungry"
         } else if self.energy < 20 {
@@ -213,10 +286,13 @@ pub struct Resources {
     pub ore: u32,
     pub metal: u32,
     pub drinks: u32,
+    /// Bright stones. None before 0.3.
+    #[serde(default)]
+    pub gems: u32,
 }
 
 impl Resources {
-    pub fn new() -> Self { Self { stone: 30, wood: 20, food: 50, ore: 0, metal: 0, drinks: 20 } }
+    pub fn new() -> Self { Self { stone: 30, wood: 20, food: 50, ore: 0, metal: 0, drinks: 20, gems: 0 } }
 }
 
 impl Default for Resources {
@@ -291,7 +367,7 @@ impl BuildError {
     pub fn text(self) -> &'static str {
         match self {
             BuildError::NotBuildable => "Needs bare floor",
-            BuildError::Occupied => "A dwarf is in the way",
+            BuildError::Occupied => "Somebody is in the way",
             BuildError::Unsupported => "Can't build that",
             BuildError::Unaffordable => "Not enough materials",
             BuildError::OutOfMap => "Outside the map",
@@ -305,6 +381,10 @@ pub enum Designation {
     Unmarked,
     /// Not rock or ore.
     Invalid,
+    /// There is nothing below the bottom, or something there that must not be cut through.
+    NoDeeper,
+    /// Stairs already go down here.
+    Already,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -349,12 +429,48 @@ pub struct Saved {
     pub quiet_days: u8,
     #[serde(default)]
     pub cat: Option<(u8, u8)>,
+    // What is under the hill. Missing in saves from before 0.3, which had only the hill.
+    /// Levels 1 and down, packed (see [`pack`]).
+    #[serde(default)]
+    pub deep: String,
+    /// Which cells anybody has seen, packed.
+    #[serde(default)]
+    pub known: String,
+    /// Orders for stairs.
+    #[serde(default)]
+    pub stairs: Vec<u16>,
+    #[serde(default)]
+    pub creatures: Vec<Creature>,
+    #[serde(default)]
+    pub wet: Vec<Wet>,
+    #[serde(default)]
+    pub flood: u8,
+    /// Things found, one bit each.
+    #[serde(default)]
+    pub found: u32,
+    /// Goals met, one bit each. Replaces `goals_met`.
+    #[serde(default)]
+    pub goals: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct World {
     map: Vec<Tile>,
-    marks: Vec<bool>,
+    /// DIG, STAIRS, KNOWN and TARGET for each cell.
+    flags: Vec<u8>,
+    /// How many of each tile, by its place in [`Tile::ALL`].
+    counts: [u16; Tile::ALL.len()],
+    /// Cells with an order, in order.
+    orders: Vec<u16>,
+    pub creatures: Vec<Creature>,
+    pub(crate) wet: Vec<Wet>,
+    /// Cells the water still wants to reach.
+    pub(crate) flood: u8,
+    found: u32,
+    finder: Finder,
+    seen_down_to: usize,
+    /// Searches for a way that are left in this turn.
+    searches: u8,
     pub dwarves: Vec<Dwarf>,
     pub resources: Resources,
     pub year: u16,
@@ -365,7 +481,7 @@ pub struct World {
     rng: u32,
     /// Dwarves that have ever lived here; picks the next name.
     arrivals: u8,
-    goals_met: u8,
+    goals: u32,
     dug: u32,
     /// Highest score this fortress, or an earlier one on this device, has had.
     pub best: u32,
@@ -382,18 +498,96 @@ pub struct World {
     pub cat: Option<(u8, u8)>,
 }
 
+impl std::fmt::Debug for World {
+    /// The whole of it would be fourteen thousand cells.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "World({}, tick {}, {} dwarves, {:?})", self.name(), self.tick, self.dwarves.len(), self.resources)
+    }
+}
+
 /// The first story comes on this day.
 const FIRST_TALE: u8 = 4;
 
-fn idx(x: usize, y: usize) -> usize { y * MAP_W + x }
+/// Orders and what is known, a bit each in `flags`.
+const DIG: u8 = 1;
+const STAIRS: u8 = 2;
+const KNOWN: u8 = 4;
+/// Set only while a search runs.
+const TARGET: u8 = 8;
+/// A search may look at the whole world, so a turn has only so many.
+const SEARCHES: u8 = 2;
+
+pub(crate) const fn idx(x: usize, y: usize) -> usize { y * MAP_W + x }
+
+/// The number of a cell. They run row by row and level by level.
+pub const fn cell(x: usize, y: usize, z: usize) -> usize { z * LEVEL + y * MAP_W + x }
+
+/// Column, row and level of a cell.
+pub const fn xyz(i: usize) -> (usize, usize, usize) { (i % MAP_W, i % LEVEL / MAP_W, i / LEVEL) }
+
+/// `rock rock rock ore` becomes `^3*`: a count follows the sign unless it is 1.
+fn pack(signs: impl Iterator<Item = char>) -> String {
+    let mut out = String::new();
+    let mut last: Option<(char, u32)> = None;
+    let mut put = |c: char, n: u32| {
+        out.push(c);
+        if n > 1 {
+            out.push_str(&n.to_string());
+        }
+    };
+    for c in signs {
+        last = match last {
+            Some((l, n)) if l == c => Some((l, n + 1)),
+            Some((l, n)) => {
+                put(l, n);
+                Some((c, 1))
+            }
+            None => Some((c, 1)),
+        };
+    }
+    if let Some((l, n)) = last {
+        put(l, n);
+    }
+    out
+}
+
+/// The signs again, or `None` if there are not exactly `len`.
+fn unpack(s: &str, len: usize) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(len);
+    let mut it = s.bytes().peekable();
+    while let Some(c) = it.next() {
+        let mut n = 0usize;
+        while let Some(d) = it.peek().filter(|d| d.is_ascii_digit()).map(|d| d - b'0') {
+            n = n * 10 + d as usize;
+            it.next();
+            if n > len {
+                return None;
+            }
+        }
+        if c.is_ascii_digit() || out.len() + n.max(1) > len {
+            return None;
+        }
+        out.resize(out.len() + n.max(1), c);
+    }
+    (out.len() == len).then_some(out)
+}
 
 impl World {
     /// A new fortress. `seed` should come from the TRNG.
     pub fn new(seed: u32) -> Self {
         let s = seed ^ 0x9E37_79B9;
         let mut w = World {
-            map: vec![Tile::Rock; MAP_W * MAP_H],
-            marks: vec![false; MAP_W * MAP_H],
+            map: vec![Tile::Rock; CELLS],
+            flags: vec![0; CELLS],
+            counts: [0; Tile::ALL.len()],
+            orders: Vec::new(),
+            creatures: Vec::new(),
+            wet: Vec::new(),
+            flood: 0,
+            found: 0,
+            finder: Finder::default(),
+            searches: SEARCHES,
+            seen_down_to: 0,
             dwarves: Vec::new(),
             resources: Resources::new(),
             year: 1,
@@ -403,7 +597,7 @@ impl World {
             messages: VecDeque::new(),
             rng: if s == 0 { 1 } else { s },
             arrivals: 0,
-            goals_met: 0,
+            goals: 0,
             dug: 0,
             best: 0,
             title: (s ^ s >> 16) as u16,
@@ -416,7 +610,12 @@ impl World {
         for _ in 0..8 {
             w.rand();
         }
+        w.count();
         w.generate_map();
+        let seed = w.deep_seed();
+        w.creatures = deep::make(&mut w.map, seed);
+        w.count();
+        w.flags[..LEVEL].fill(KNOWN);
         w.spawn_dwarves();
         w.add_message("The fortress is founded!");
         w.write_down(format!("Seven dwarves came to the hill and called it {}.", w.name()));
@@ -440,6 +639,7 @@ impl World {
 
     // ---- map access ----
 
+    /// What is at `(x, y)` on the hill, level 0. Outside the map everything is wall.
     pub fn get(&self, x: usize, y: usize) -> Tile {
         if x < MAP_W && y < MAP_H {
             self.map[idx(x, y)]
@@ -448,17 +648,61 @@ impl World {
         }
     }
 
-    pub fn is_marked(&self, x: usize, y: usize) -> bool { x < MAP_W && y < MAP_H && self.marks[idx(x, y)] }
+    /// What is in a cell, on any level.
+    pub fn tile(&self, i: usize) -> Tile { self.map.get(i).copied().unwrap_or(Tile::Wall) }
 
-    pub fn dwarf_at(&self, x: usize, y: usize) -> Option<usize> {
-        self.dwarves.iter().position(|d| d.x as usize == x && d.y as usize == y)
+    pub(crate) fn cells(&self) -> &[Tile] { &self.map }
+
+    pub fn is_marked(&self, x: usize, y: usize) -> bool { x < MAP_W && y < MAP_H && self.is_order(idx(x, y)) }
+
+    /// Somebody is to dig here, or to cut stairs.
+    pub fn is_order(&self, i: usize) -> bool { self.flags.get(i).is_some_and(|f| f & (DIG | STAIRS) != 0) }
+
+    pub fn is_stairs_order(&self, i: usize) -> bool { self.flags.get(i).is_some_and(|f| f & STAIRS != 0) }
+
+    /// Seen by anybody yet. The rest is drawn as rock, whatever it is.
+    pub fn is_known(&self, i: usize) -> bool { self.flags.get(i).is_some_and(|f| f & KNOWN != 0) }
+
+    pub fn dwarf_at(&self, x: usize, y: usize) -> Option<usize> { self.who(idx(x, y)).filter(|_| x < MAP_W && y < MAP_H) }
+
+    /// The dwarf in a cell.
+    pub fn who(&self, i: usize) -> Option<usize> { self.dwarves.iter().position(|d| d.at() == i) }
+
+    /// The deepest level anybody has seen.
+    pub fn deepest(&self) -> usize { self.seen_down_to }
+
+    fn deep_seed(&self) -> u32 { (self.title as u32).wrapping_mul(0x9E37_79B1) ^ 0x00DE_E700 }
+
+    /// Remember that something was found. True the first time.
+    pub(crate) fn first(&mut self, what: Found) -> bool {
+        let new = !self.has_found(what);
+        self.found |= 1 << what as u32;
+        new
     }
+
+    pub fn has_found(&self, what: Found) -> bool { self.found >> what as u32 & 1 == 1 }
 
     fn set(&mut self, x: usize, y: usize, t: Tile) {
         if x < MAP_W && y < MAP_H {
-            self.map[idx(x, y)] = t;
+            self.put(idx(x, y), t);
         }
     }
+
+    pub(crate) fn put(&mut self, i: usize, t: Tile) {
+        self.counts[self.map[i] as usize] = self.counts[self.map[i] as usize].saturating_sub(1);
+        self.counts[t as usize] += 1;
+        self.map[i] = t;
+    }
+
+    fn count(&mut self) {
+        self.counts = [0; Tile::ALL.len()];
+        for t in &self.map {
+            self.counts[*t as usize] += 1;
+        }
+    }
+
+    /// How many of a tile there are, on all levels.
+    pub fn how_many(&self, t: Tile) -> usize { self.counts[t as usize] as usize }
 
     /// Walled room: walls on the ring around `x0..=x1, y0..=y1`, floor inside.
     fn room(&mut self, x0: usize, y0: usize, x1: usize, y1: usize) {
@@ -584,6 +828,12 @@ impl World {
             dug: 0,
             felled: 0,
             known_for: String::new(),
+            z: 0,
+            errand: Errand::None,
+            route: String::new(),
+            rest: 0,
+            effort: 0,
+            deepest: 0,
         }
     }
 
@@ -621,7 +871,7 @@ impl World {
     }
 
     /// Put something in the chronicle, for ever.
-    fn write_down(&mut self, text: String) {
+    pub(crate) fn write_down(&mut self, text: String) {
         self.chapters.push_back(Chapter { year: self.year, season: self.season, text });
         if self.chapters.len() > MAX_CHAPTERS {
             // The founding stays.
@@ -712,68 +962,6 @@ impl World {
         }
     }
 
-    // ---- pathing ----
-
-    /// First step toward the nearest tile satisfying `goal`, breadth-first over
-    /// walkable tiles. `Some(start)` if already there; `None` if unreachable.
-    fn next_step(&self, sx: usize, sy: usize, goal: &dyn Fn(&World, usize, usize) -> bool) -> Option<(usize, usize)> {
-        if goal(self, sx, sy) {
-            return Some((sx, sy));
-        }
-        let start = idx(sx, sy);
-        let mut prev = vec![u16::MAX; MAP_W * MAP_H];
-        prev[start] = start as u16;
-        let mut q = VecDeque::new();
-        q.push_back((sx, sy));
-        while let Some((x, y)) = q.pop_front() {
-            let mut nbrs = [(x + 1, y), (x, y + 1), (usize::MAX, y), (x, usize::MAX)];
-            if x > 0 {
-                nbrs[2] = (x - 1, y);
-            }
-            if y > 0 {
-                nbrs[3] = (x, y - 1);
-            }
-            for (nx, ny) in nbrs {
-                if nx >= MAP_W || ny >= MAP_H || prev[idx(nx, ny)] != u16::MAX || !self.get(nx, ny).walkable() {
-                    continue;
-                }
-                prev[idx(nx, ny)] = idx(x, y) as u16;
-                if goal(self, nx, ny) {
-                    // Walk back to the first step.
-                    let mut cur = idx(nx, ny);
-                    while prev[cur] as usize != start {
-                        cur = prev[cur] as usize;
-                    }
-                    return Some((cur % MAP_W, cur / MAP_W));
-                }
-                q.push_back((nx, ny));
-            }
-        }
-        None
-    }
-
-    /// 4-neighbours of (x, y) inside the map.
-    fn neighbours(x: usize, y: usize) -> impl Iterator<Item = (usize, usize)> {
-        let mut v = Vec::with_capacity(4);
-        if x > 0 {
-            v.push((x - 1, y));
-        }
-        if y > 0 {
-            v.push((x, y - 1));
-        }
-        if x + 1 < MAP_W {
-            v.push((x + 1, y));
-        }
-        if y + 1 < MAP_H {
-            v.push((x, y + 1));
-        }
-        v.into_iter()
-    }
-
-    fn next_to(&self, x: usize, y: usize, pred: impl Fn(&World, usize, usize) -> bool) -> Option<(usize, usize)> {
-        World::neighbours(x, y).find(|&(nx, ny)| pred(self, nx, ny))
-    }
-
     // ---- the tick ----
 
     pub fn step(&mut self) {
@@ -784,12 +972,17 @@ impl World {
         if self.tick % TICKS_PER_DAY == 0 {
             self.advance_day();
         }
-        for i in 0..self.dwarves.len() {
-            self.tick_dwarf(i);
+        // Another one begins each turn, so that everybody gets to look for a way.
+        let n = self.dwarves.len();
+        for k in 0..n {
+            self.tick_dwarf((k + self.tick as usize) % n);
         }
+        self.searches = SEARCHES;
         if self.tick % 3 == 0 {
             self.move_cat();
         }
+        self.move_creatures();
+        self.move_water();
         // Remove the dead.
         let mut k = 0;
         while k < self.dwarves.len() {
@@ -819,7 +1012,7 @@ impl World {
             self.random_event();
         }
         if self.goal().is_some() && self.goal_reached() {
-            const DEEDS: [&str; 10] = [
+            const DEEDS: [&str; GOALS.len()] = [
                 "The first pickaxe was lifted.",
                 "The first tunnel was dug.",
                 "There were eight beds, and nobody slept on the floor.",
@@ -830,11 +1023,15 @@ impl World {
                 "People in the valley began to talk of the place.",
                 "The hill was full: twelve dwarves.",
                 "Its name was known as far as the sea.",
+                "The stairs went down two levels, and there was more below.",
+                "",
+                "They had come to the bottom of the world.",
             ];
-            if let Some(d) = DEEDS.get(self.goals_met as usize) {
-                self.write_down(d.to_string());
+            let id = self.next_goal().unwrap_or(0);
+            if !DEEDS[id].is_empty() {
+                self.write_down(DEEDS[id].to_string());
             }
-            self.goals_met += 1;
+            self.goals |= 1 << id;
             for d in &mut self.dwarves {
                 d.happiness = d.happiness.saturating_add(10).min(STAT_MAX);
             }
@@ -845,23 +1042,28 @@ impl World {
 
     // ---- goals ----
 
-    /// What to aim for now, or `None` when every goal is met.
-    pub fn goal(&self) -> Option<&'static Goal> { GOALS.get(self.goals_met as usize) }
+    fn next_goal(&self) -> Option<usize> { ORDER.iter().map(|g| *g as usize).find(|g| self.goals >> g & 1 == 0) }
 
-    pub fn goals_met(&self) -> usize { self.goals_met as usize }
+    /// What to aim for now, or `None` when every goal is met.
+    pub fn goal(&self) -> Option<&'static Goal> { self.next_goal().map(|g| &GOALS[g]) }
+
+    pub fn goals_met(&self) -> usize { self.goals.count_ones() as usize }
 
     fn goal_reached(&self) -> bool {
-        match self.goals_met {
-            0 => self.dwarves.iter().any(|d| d.job == Job::Mining),
-            1 => self.dug >= 5,
-            2 => self.bed_count() >= 8,
-            3 => self.resources.metal > 0,
-            4 => self.dwarves.len() >= 8,
-            5 => self.year >= 2,
-            6 => self.dwarves.iter().all(|d| d.happiness >= 70),
-            7 => self.fortress_score() >= 3000,
-            8 => self.dwarves.len() >= MAX_DWARVES,
-            9 => self.fortress_score() >= 6000,
+        match self.next_goal() {
+            Some(0) => self.dwarves.iter().any(|d| d.job == Job::Mining),
+            Some(1) => self.dug >= 5,
+            Some(2) => self.bed_count() >= 8,
+            Some(3) => self.resources.metal > 0,
+            Some(4) => self.dwarves.len() >= 8,
+            Some(5) => self.year >= 2,
+            Some(6) => self.dwarves.iter().all(|d| d.happiness >= 70),
+            Some(7) => self.fortress_score() >= 3000,
+            Some(8) => self.dwarves.len() >= MAX_DWARVES,
+            Some(9) => self.fortress_score() >= 6000,
+            Some(10) => self.deepest() >= 2,
+            Some(11) => self.has_found(Found::CaveHigh),
+            Some(12) => self.has_found(Found::Bottom),
             _ => false,
         }
     }
@@ -882,9 +1084,9 @@ impl World {
         match self.season {
             Season::Autumn => {
                 let mut n = 0u32;
-                for t in self.map.iter_mut() {
-                    if *t == Tile::Crop {
-                        *t = Tile::Farm;
+                for i in 0..LEVEL {
+                    if self.map[i] == Tile::Crop {
+                        self.put(i, Tile::Farm);
                         n += 1;
                     }
                 }
@@ -897,9 +1099,9 @@ impl World {
                 let farmers = self.dwarves.iter().filter(|d| d.job == Job::Farming).count();
                 let capacity = 6 + 2 * farmers;
                 let mut planted = 0;
-                for t in self.map.iter_mut() {
-                    if *t == Tile::Farm && planted < capacity {
-                        *t = Tile::Crop;
+                for i in 0..LEVEL {
+                    if self.map[i] == Tile::Farm && planted < capacity {
+                        self.put(i, Tile::Crop);
                         planted += 1;
                     }
                 }
@@ -907,6 +1109,7 @@ impl World {
                     self.add_message(&format!("{planted} crops planted."));
                 }
                 self.grow_trees();
+                self.grow_fungus();
             }
             _ => {}
         }
@@ -939,7 +1142,7 @@ impl World {
     /// Where a dwarf's happiness is heading: food, drink, rest, a bed each, and somewhere to sit.
     fn contentment(&self, i: usize) -> u8 {
         let d = &self.dwarves[i];
-        let seats = self.map.iter().filter(|t| matches!(t, Tile::Table | Tile::Chair)).count();
+        let seats = self.how_many(Tile::Table) + self.how_many(Tile::Chair);
         let mut v = 60 + (seats.min(20) / 2) as i32;
         if self.bed_count() >= self.dwarves.len() {
             v += 15;
@@ -972,9 +1175,9 @@ impl World {
             d.energy = d.energy.saturating_sub(2);
             if d.hunger >= STAT_MAX && food == 0 {
                 d.health = d.health.saturating_sub(5);
-            } else if d.hunger < 80 && d.health < STAT_MAX {
-                d.health += 1;
             }
+            self.heal(i);
+            let d = &mut self.dwarves[i];
             if d.activity == Activity::Working {
                 if d.hunger > 80 && food > 0 {
                     d.hunger = d.hunger.saturating_sub(40);
@@ -991,135 +1194,380 @@ impl World {
             let h = &mut self.dwarves[i].happiness;
             *h = if *h < goal { (*h + 2).min(goal) } else { h.saturating_sub(1).max(goal) };
         }
-        // Everyone at work walks a tile a tick; the work itself, wandering, eating and sleeping go every 3.
-        if tick % 3 != 0 && self.dwarves[i].activity == Activity::Working {
-            self.walk_to_work(i);
+        if self.dwarves[i].activity == Activity::Working {
+            self.work(i);
+            return;
         }
-        // Actions, every 3 ticks.
+        // Eating and sleeping go on every 3 ticks.
         if tick % 3 != 0 {
             return;
         }
-        match self.dwarves[i].activity {
+        let d = &mut self.dwarves[i];
+        match d.activity {
             Activity::Eating(n) => {
-                let d = &mut self.dwarves[i];
                 d.hunger = d.hunger.saturating_sub(10);
                 d.activity = if n <= 1 { Activity::Working } else { Activity::Eating(n - 1) };
             }
             Activity::Sleeping => {
-                let d = &mut self.dwarves[i];
                 d.energy = d.energy.saturating_add(10).min(STAT_MAX);
                 if d.energy > 80 {
                     d.activity = Activity::Working;
                 }
             }
-            Activity::Working => match self.dwarves[i].job {
-                Job::Idle => self.wander(i),
-                Job::Mining => self.work_mining(i),
-                Job::Farming => self.work_farming(i),
-                Job::Woodcutting => self.work_cutting(i),
-            },
+            Activity::Working => {}
+        }
+    }
+
+    /// One turn of a working day: a step on the way, or a stroke of work every 3 ticks.
+    fn work(&mut self, i: usize) {
+        if let Errand::Flee(left) = self.dwarves[i].errand {
+            self.dwarves[i].errand = if left > 1 { Errand::Flee(left - 1) } else { Errand::None };
+            if self.dwarves[i].route.is_empty() && left > 1 {
+                self.look_for_safety(i);
+            }
+            self.walk(i);
+            return;
+        }
+        if self.dwarves[i].errand == Errand::None && self.dwarves[i].job != Job::Idle {
+            self.look_for_work(i);
+        }
+        if !self.dwarves[i].route.is_empty() {
+            self.dwarves[i].progress = Progress::Walking;
+            self.walk(i);
+            return;
+        }
+        if self.tick % 3 != 0 {
+            return;
+        }
+        match self.dwarves[i].errand {
+            Errand::Dig(p) => self.work_mining(i, p as usize),
+            Errand::Cut(p) => self.work_cutting(i, p as usize),
+            Errand::Farm(p) => self.work_farming(i, p as usize),
+            Errand::None | Errand::Flee(_) => {
+                self.dwarves[i].progress = Progress::Waiting;
+                self.wander(i);
+            }
+        }
+    }
+
+    /// Move one cell along the route. If the way is no longer open, think again.
+    fn walk(&mut self, i: usize) {
+        let at = self.dwarves[i].at();
+        let Some(way) = self.dwarves[i].route.pop() else { return };
+        let open = |to: &usize| {
+            let level = !matches!(way, 'u' | 'd');
+            self.tile(*to).walkable() && (level || (self.tile(at) == Tile::Stairs && self.tile(*to) == Tile::Stairs))
+        };
+        match step(at, way as u8).filter(open) {
+            Some(to) => self.stand(i, to),
+            None => {
+                self.dwarves[i].route.clear();
+                if !matches!(self.dwarves[i].errand, Errand::Flee(_)) {
+                    self.dwarves[i].errand = Errand::None;
+                }
+            }
+        }
+    }
+
+    fn stand(&mut self, i: usize, to: usize) {
+        let (x, y, z) = xyz(to);
+        let d = &mut self.dwarves[i];
+        (d.x, d.y, d.z) = (x as u8, y as u8, z as u8);
+        d.deepest = d.deepest.max(z as u8);
+        if self.is_wet(to) && self.tick % 4 == 0 {
+            let d = &mut self.dwarves[i];
+            d.happiness = d.happiness.saturating_sub(1);
+        }
+        if z == deep::BOTTOM && self.first(Found::Bottom) {
+            let n = self.dwarves[i].name();
+            self.add_message(&format!("{n} stands at the bottom, on level {z}."));
         }
     }
 
     fn wander(&mut self, i: usize) {
-        let dx = self.below(3) as isize - 1;
-        let dy = self.below(3) as isize - 1;
-        let (x, y) = (self.dwarves[i].x as isize + dx, self.dwarves[i].y as isize + dy);
-        if x >= 0 && y >= 0 && (x as usize) < MAP_W && (y as usize) < MAP_H && self.get(x as usize, y as usize).walkable() {
-            self.dwarves[i].x = x as u8;
-            self.dwarves[i].y = y as u8;
+        let way = b"wens"[self.below(4) as usize];
+        if let Some(to) = step(self.dwarves[i].at(), way).filter(|&to| self.tile(to).walkable()) {
+            self.stand(i, to);
         }
     }
 
-    fn move_to(&mut self, i: usize, (x, y): (usize, usize)) {
-        self.dwarves[i].x = x as u8;
-        self.dwarves[i].y = y as u8;
-    }
-
-    /// The next step towards this dwarf's work. `Some(own position)` when already there.
-    fn way_to_work(&self, i: usize) -> Option<(usize, usize)> {
-        let (x, y) = (self.dwarves[i].x as usize, self.dwarves[i].y as usize);
-        match self.dwarves[i].job {
-            Job::Idle => None,
-            Job::Mining if self.marked_count() == 0 => None,
-            Job::Mining => self.next_step(x, y, &|w, gx, gy| w.next_to(gx, gy, |w, nx, ny| w.is_marked(nx, ny)).is_some()),
-            Job::Farming => self.next_step(x, y, &|w, gx, gy| matches!(w.get(gx, gy), Tile::Farm | Tile::Crop)),
-            Job::Woodcutting => {
-                self.next_step(x, y, &|w, gx, gy| w.next_to(gx, gy, |w, nx, ny| w.get(nx, ny) == Tile::Tree).is_some())
-            }
+    /// Set out for the nearest cell for which `goal` holds. False if there is none, or no time
+    /// left to look this turn.
+    fn set_out(&mut self, i: usize, goal: impl Fn(&World, usize) -> bool) -> bool {
+        if self.searches == 0 {
+            return false;
         }
-    }
-
-    /// Take one step towards work, if there is any and it isn't here.
-    fn walk_to_work(&mut self, i: usize) {
-        let here = (self.dwarves[i].x as usize, self.dwarves[i].y as usize);
-        if let Some(step) = self.way_to_work(i).filter(|s| *s != here) {
-            self.dwarves[i].progress = Progress::Walking;
-            self.move_to(i, step);
-        }
-    }
-
-    /// `true` when the dwarf stands where the work is; otherwise walks there, or wanders if there is none.
-    fn at_work(&mut self, i: usize) -> bool {
-        let here = (self.dwarves[i].x as usize, self.dwarves[i].y as usize);
-        match self.way_to_work(i) {
-            Some(step) if step == here => {
-                self.dwarves[i].progress = Progress::Busy;
+        self.searches -= 1;
+        let mut finder = std::mem::take(&mut self.finder);
+        let route = finder.route(&self.map, self.dwarves[i].at(), |c| goal(self, c));
+        self.finder = finder;
+        match route {
+            Some(r) => {
+                self.dwarves[i].route = r;
                 true
             }
-            Some(step) => {
-                self.dwarves[i].progress = Progress::Walking;
-                self.move_to(i, step);
-                false
-            }
-            None => {
-                self.dwarves[i].progress = Progress::Waiting;
-                self.wander(i);
-                false
-            }
+            None => false,
         }
     }
 
-    fn work_mining(&mut self, i: usize) {
-        if self.at_work(i) {
-            let (x, y) = (self.dwarves[i].x as usize, self.dwarves[i].y as usize);
-            if let Some((tx, ty)) = self.next_to(x, y, |w, nx, ny| w.is_marked(nx, ny)) {
-                self.dig(i, tx, ty);
-            }
-        }
+    /// Where the route ends.
+    fn end_of_route(&self, i: usize) -> usize {
+        let d = &self.dwarves[i];
+        d.route.bytes().rev().fold(d.at(), |at, way| step(at, way).unwrap_or(at))
     }
 
-    fn dig(&mut self, i: usize, tx: usize, ty: usize) {
-        self.marks[idx(tx, ty)] = false;
-        let t = self.get(tx, ty);
-        if !t.diggable() {
+    fn look_for_safety(&mut self, i: usize) {
+        let at = self.dwarves[i].at();
+        self.set_out(i, |w, c| {
+            let far = w.creatures.iter().filter(|k| k.kind == Kind::Hookjaw).all(|k| crate::life::apart(k.at as usize, c).is_none_or(|n| n > 9));
+            far && c != at
+        });
+    }
+
+    fn look_for_work(&mut self, i: usize) {
+        if self.dwarves[i].rest > 0 {
+            self.dwarves[i].rest -= 1;
             return;
         }
-        self.set(tx, ty, Tile::Floor);
-        self.dug = self.dug.saturating_add(1);
-        self.dwarves[i].dug = self.dwarves[i].dug.saturating_add(1);
-        gain(&mut self.resources.stone, 2);
-        if t == Tile::Ore {
-            gain(&mut self.resources.ore, 3);
+        if self.searches == 0 {
+            return;
         }
-        // Ore turns up in ordinary rock now and then.
-        let skill = self.dwarves[i].skill_mining;
-        if t == Tile::Rock && self.below(10) < 2 {
-            gain(&mut self.resources.ore, 1);
-        }
-        if self.below(10) == 0 {
-            self.dwarves[i].skill_mining = skill.saturating_add(1).min(SKILL_MAX);
+        let taken = |w: &World, e: Errand| w.dwarves.iter().any(|d| d.errand == e);
+        let found = match self.dwarves[i].job {
+            Job::Idle => false,
+            Job::Mining => self.look_for_digging(i),
+            Job::Farming => {
+                let ok = self.set_out(i, |w, c| matches!(w.map[c], Tile::Farm | Tile::Crop) && !taken(w, Errand::Farm(c as u16)))
+                    // More farmers than plots: share.
+                    || self.set_out(i, |w, c| matches!(w.map[c], Tile::Farm | Tile::Crop));
+                if ok {
+                    self.dwarves[i].errand = Errand::Farm(self.end_of_route(i) as u16);
+                }
+                ok
+            }
+            Job::Woodcutting => {
+                let tree = |w: &World, c: usize| {
+                    b"wens".iter().filter_map(|way| step(c, *way)).find(|&t| w.map[t].fellable() && w.is_known(t) && !taken(w, Errand::Cut(t as u16)))
+                };
+                let ok = self.how_many(Tile::Tree) + self.how_many(Tile::Fungus) > 0 && self.set_out(i, |w, c| tree(w, c).is_some());
+                if ok {
+                    let t = tree(self, self.end_of_route(i)).unwrap_or(0);
+                    self.dwarves[i].errand = Errand::Cut(t as u16);
+                }
+                ok
+            }
+        };
+        if !found {
+            // Nothing to do or no way there. Look again in a while.
+            self.dwarves[i].rest = 6;
         }
     }
 
-    fn work_farming(&mut self, i: usize) {
-        if !self.at_work(i) {
+    /// Cells from which an order can be carried out: beside it, or on it if that can be stood on.
+    fn around(p: usize) -> impl Iterator<Item = usize> { b"wens".iter().filter_map(move |w| step(p, *w)).chain([p]) }
+
+    fn look_for_digging(&mut self, i: usize) -> bool {
+        let taken: Vec<u16> = self.dwarves.iter().filter_map(|d| if let Errand::Dig(p) = d.errand { Some(p) } else { None }).collect();
+        let free: Vec<u16> = self.orders.iter().copied().filter(|p| !taken.contains(p)).collect();
+        if free.is_empty() {
+            return false;
+        }
+        for p in &free {
+            World::around(*p as usize).for_each(|c| self.flags[c] |= TARGET);
+        }
+        let ok = self.set_out(i, |w, c| w.flags[c] & TARGET != 0);
+        for p in &free {
+            World::around(*p as usize).for_each(|c| self.flags[c] &= !TARGET);
+        }
+        if ok {
+            let end = self.end_of_route(i);
+            let p = World::around(end).find(|c| self.is_order(*c) && !taken.contains(&(*c as u16)));
+            self.dwarves[i].errand = p.map_or(Errand::None, |p| Errand::Dig(p as u16));
+            self.dwarves[i].effort = 0;
+        }
+        ok
+    }
+
+    /// Strokes it takes to cut one cell: more the deeper it is, fewer with skill.
+    pub fn hardness(z: usize, skill: u8) -> u8 { (1 + z as u8 / 3).saturating_sub(skill / 10).max(1) }
+
+    fn work_mining(&mut self, i: usize, p: usize) {
+        if !self.is_order(p) {
+            self.dwarves[i].errand = Errand::None;
+            return;
+        }
+        let d = &mut self.dwarves[i];
+        d.progress = Progress::Busy;
+        d.effort += 1;
+        if d.effort >= World::hardness(p / LEVEL, d.skill_mining) {
+            d.effort = 0;
+            d.errand = Errand::None;
+            self.dig(i, p);
+        }
+    }
+
+    fn forget_order(&mut self, p: usize) {
+        self.flags[p] &= !(DIG | STAIRS);
+        self.orders.retain(|o| *o as usize != p);
+    }
+
+    fn dig(&mut self, i: usize, p: usize) {
+        let down = self.is_stairs_order(p);
+        self.forget_order(p);
+        self.open_up(i, p, if down { Tile::Stairs } else { Tile::Floor });
+        if down {
+            let below = p + LEVEL;
+            if below < CELLS && World::can_become_stairs(self.tile(below)) {
+                self.forget_order(below);
+                self.open_up(i, below, Tile::Stairs);
+                let n = self.dwarves[i].name();
+                self.add_message(&format!("{n} has cut stairs down to level {}.", below / LEVEL));
+            } else {
+                self.add_message("The stairs could not go any further.");
+            }
+        }
+    }
+
+    fn can_become_stairs(t: Tile) -> bool {
+        t.diggable() || matches!(t, Tile::Floor | Tile::Cave | Tile::Stairs | Tile::Water | Tile::Fungus | Tile::Road | Tile::Grass)
+    }
+
+    /// Turn a cell into floor or stairs, take what was in it, and see what is behind it.
+    fn open_up(&mut self, i: usize, p: usize, into: Tile) {
+        let t = self.tile(p);
+        let z = p / LEVEL;
+        self.put(p, into);
+        if t.diggable() {
+            self.dug = self.dug.saturating_add(1);
+            self.dwarves[i].dug = self.dwarves[i].dug.saturating_add(1);
+            gain(&mut self.resources.stone, 2);
+            // Ore turns up in ordinary rock now and then.
+            let skill = self.dwarves[i].skill_mining;
+            match t {
+                Tile::Ore => gain(&mut self.resources.ore, 3 + z as u32 / 3),
+                Tile::Gem => {
+                    gain(&mut self.resources.gems, 1 + z as u32 / 4);
+                    let n = self.dwarves[i].name();
+                    if self.first(Found::Gem) {
+                        self.add_message(&format!("{n} holds up a bright stone."));
+                        self.write_down(format!("{n} cut the first bright stone out of level {z}, and everybody had to hold it once."));
+                    }
+                }
+                _ if self.below(10) < 2 => gain(&mut self.resources.ore, 1),
+                _ => {}
+            }
+            if self.below(10) == 0 {
+                self.dwarves[i].skill_mining = skill.saturating_add(1).min(SKILL_MAX);
+            }
+        }
+        // Light falls on what is around, and into whatever is open.
+        let new_cave = t.open_cave() && !self.is_known(p);
+        self.see_around(p);
+        let around = || b"wens".iter().filter_map(|w| step(p, *w));
+        let mut caves: Vec<usize> = around().filter(|&c| self.tile(c).open_cave() && !self.is_known(c)).collect();
+        if new_cave {
+            caves.push(p);
+        }
+        if let Some(&c) = caves.first() {
+            let seen = self.see_caves(caves);
+            self.tell_of_cave(i, c / LEVEL, seen);
+        }
+        if around().any(|c| self.tile(c) == Tile::Water) && z > 0 && !t.open_cave() {
+            self.let_water_in(p);
+            let n = self.dwarves[i].name();
+            self.add_message(&format!("Water! {n} has dug into a lake on level {z}."));
+            if self.first(Found::Flood) {
+                self.write_down(format!("{n} struck through the last of the rock on level {z}, and the lake came to meet them. It ran into the tunnels before it lay still."));
+            }
+        }
+    }
+    /// A cell and the rock around it are known from now on. What is open behind it is not: that is
+    /// a cave, and is seen as a whole by [`see_caves`](Self::see_caves).
+    fn see_around(&mut self, p: usize) {
+        self.flags[p] |= KNOWN;
+        let (x, y, z) = xyz(p);
+        self.seen_down_to = self.seen_down_to.max(z);
+        for v in y.saturating_sub(1)..=(y + 1).min(MAP_H - 1) {
+            for u in x.saturating_sub(1)..=(x + 1).min(MAP_W - 1) {
+                let c = cell(u, v, z);
+                if !self.map[c].open_cave() {
+                    self.flags[c] |= KNOWN;
+                }
+            }
+        }
+    }
+
+    /// Taking down a wall may open a cave as well.
+    fn see_behind(&mut self, p: usize) {
+        self.see_around(p);
+        let caves: Vec<usize> = b"wens".iter().filter_map(|w| step(p, *w)).filter(|&c| self.tile(c).open_cave() && !self.is_known(c)).collect();
+        if !caves.is_empty() {
+            self.see_caves(caves);
+        }
+    }
+
+    /// Everything open that hangs together with these cells, also down a slope. Returns how many
+    /// cells of cave that is, and of water.
+    fn see_caves(&mut self, mut todo: Vec<usize>) -> (usize, usize) {
+        let (mut open, mut water) = (0, 0);
+        while let Some(c) = todo.pop() {
+            // A cut through old stairs may lead to a cell twice.
+            let first = !self.is_known(c) || (open == 0 && water == 0);
+            if !first {
+                continue;
+            }
+            self.see_around(c);
+            if self.map[c] == Tile::Water {
+                water += 1;
+            } else {
+                open += 1;
+            }
+            let ways = if self.map[c] == Tile::Stairs { 6 } else { 4 };
+            for (n, way) in crate::path::WAYS.iter().enumerate().take(ways) {
+                let Some(to) = step(c, *way) else { continue };
+                let on = if n < 4 { self.map[to].open_cave() } else { self.map[to] == Tile::Stairs };
+                if on && !self.is_known(to) {
+                    todo.push(to);
+                }
+            }
+        }
+        (open, water)
+    }
+
+    fn tell_of_cave(&mut self, i: usize, z: usize, (open, water): (usize, usize)) {
+        if open + water < 4 {
+            return;
+        }
+        let n = self.dwarves[i].name();
+        self.add_message(&match (z, water) {
+            (deep::BOTTOM, _) => format!("{n} has found a road on level {z}."),
+            (_, 0) => format!("{n} has broken into a cave on level {z}!"),
+            _ => format!("{n} has broken into a cave with water on level {z}!"),
+        });
+        let (what, text) = match z {
+            deep::BOTTOM => (
+                Found::Road,
+                format!("On level {z} {n} came out on a road. It is paved, and it goes on both ways. Nobody in the fortress built it."),
+            ),
+            deep::SEA => (Found::Sea, format!("{n} opened a wall on level {z} and there was a sea behind it, in the dark, with a shore.")),
+            0..=7 => (Found::CaveHigh, format!("{n} put a pick through a wall on level {z}, and cold air came out. Behind it is a cave, {}.", size(open + water))),
+            _ => (Found::CaveLow, format!("There is another cave on level {z}, {}. {n} was the first to stand in it.", size(open + water))),
+        };
+        if self.first(what) {
+            self.write_down(text);
+        }
+    }
+
+    fn work_farming(&mut self, i: usize, p: usize) {
+        if !matches!(self.tile(p), Tile::Farm | Tile::Crop) {
+            self.dwarves[i].errand = Errand::None;
             return;
         }
         if self.season == Season::Winter {
             self.dwarves[i].progress = Progress::Waiting; // the fields lie fallow
             return;
         }
+        self.dwarves[i].progress = Progress::Busy;
         if self.below(2) == 0 {
             let skill = self.dwarves[i].skill_farming;
             gain(&mut self.resources.food, 1 + skill as u32 / 5);
@@ -1129,19 +1577,26 @@ impl World {
         }
     }
 
-    fn work_cutting(&mut self, i: usize) {
-        if !self.at_work(i) {
+    fn work_cutting(&mut self, i: usize, p: usize) {
+        self.dwarves[i].errand = Errand::None;
+        let t = self.tile(p);
+        if !t.fellable() {
             return;
         }
-        let (x, y) = (self.dwarves[i].x as usize, self.dwarves[i].y as usize);
-        if let Some((tx, ty)) = self.next_to(x, y, |w, nx, ny| w.get(nx, ny) == Tile::Tree) {
-            self.set(tx, ty, Tile::Grass);
-            self.dwarves[i].felled = self.dwarves[i].felled.saturating_add(1);
-            let skill = self.dwarves[i].skill_cutting;
+        self.dwarves[i].progress = Progress::Busy;
+        let skill = self.dwarves[i].skill_cutting;
+        if t == Tile::Tree {
+            self.put(p, Tile::Grass);
             gain(&mut self.resources.wood, 3 + skill as u32 / 5);
-            if self.below(10) == 0 {
-                self.dwarves[i].skill_cutting = skill.saturating_add(1).min(SKILL_MAX);
-            }
+        } else {
+            // Woody enough to build with, and the cap can be eaten.
+            self.put(p, Tile::Cave);
+            gain(&mut self.resources.wood, 2 + skill as u32 / 5);
+            gain(&mut self.resources.food, 2);
+        }
+        self.dwarves[i].felled = self.dwarves[i].felled.saturating_add(1);
+        if self.below(10) == 0 {
+            self.dwarves[i].skill_cutting = skill.saturating_add(1).min(SKILL_MAX);
         }
     }
 
@@ -1172,7 +1627,7 @@ impl World {
         }
     }
 
-    pub fn bed_count(&self) -> usize { self.map.iter().filter(|t| **t == Tile::Bed).count() }
+    pub fn bed_count(&self) -> usize { self.how_many(Tile::Bed) }
 
     fn migrant(&mut self) {
         if self.dwarves.len() >= MAX_DWARVES || self.bed_count() <= self.dwarves.len() {
@@ -1194,31 +1649,108 @@ impl World {
 
     // ---- player actions ----
 
-    /// Mark (or unmark) rock or ore for digging.
+    /// Mark (or unmark) rock or ore on the hill for digging.
     pub fn designate_mine(&mut self, x: usize, y: usize) -> Designation {
-        if x >= MAP_W || y >= MAP_H || !self.get(x, y).diggable() {
+        if x >= MAP_W || y >= MAP_H {
             return Designation::Invalid;
         }
-        let m = &mut self.marks[idx(x, y)];
-        *m = !*m;
-        if *m {
-            Designation::Marked
-        } else {
-            Designation::Unmarked
+        self.order_dig(idx(x, y))
+    }
+
+    /// Mark (or unmark) a cell for digging. Rock nobody has seen can be marked too: what looks
+    /// like rock is only opened when somebody gets there.
+    pub fn order_dig(&mut self, i: usize) -> Designation {
+        if self.is_order(i) {
+            self.forget_order(i);
+            return Designation::Unmarked;
+        }
+        if i >= CELLS || !self.looks_like(i).diggable() {
+            return Designation::Invalid;
+        }
+        self.add_order(i, DIG);
+        Designation::Marked
+    }
+
+    /// What people think is in a cell: rock, until somebody has seen it.
+    pub fn looks_like(&self, i: usize) -> Tile { if self.is_known(i) { self.tile(i) } else { Tile::Rock } }
+
+    /// Order (or call off) stairs from here to the level below.
+    pub fn order_stairs(&mut self, i: usize) -> Designation {
+        if self.is_order(i) {
+            self.forget_order(i);
+            return Designation::Unmarked;
+        }
+        let here = self.looks_like(i);
+        if i >= CELLS || !(here.diggable() || matches!(here, Tile::Floor | Tile::Cave | Tile::Stairs | Tile::Road)) {
+            return Designation::Invalid;
+        }
+        let below = i + LEVEL;
+        if below >= CELLS || !World::can_become_stairs(self.looks_like(below)) {
+            return Designation::NoDeeper;
+        }
+        if here == Tile::Stairs && self.is_known(below) && self.tile(below) == Tile::Stairs {
+            return Designation::Already;
+        }
+        self.add_order(i, STAIRS);
+        Designation::Marked
+    }
+
+    /// Mark everything in a block that can be dug; if all of it is marked already, call it off.
+    /// Returns how many cells changed, and whether they are marked now.
+    pub fn order_block(&mut self, a: (usize, usize), b: (usize, usize), z: usize) -> (usize, bool) {
+        let cells = |w: &World| -> Vec<usize> {
+            let rows = a.1.min(b.1)..=a.1.max(b.1).min(MAP_H - 1);
+            let all = rows.flat_map(|y| (a.0.min(b.0)..=a.0.max(b.0).min(MAP_W - 1)).map(move |x| cell(x, y, z)));
+            all.filter(|&i| w.looks_like(i).diggable()).collect()
+        };
+        let all = cells(self);
+        let fresh: Vec<usize> = all.iter().copied().filter(|&i| !self.is_order(i)).collect();
+        if fresh.is_empty() {
+            all.iter().for_each(|&i| self.forget_order(i));
+            return (all.len(), false);
+        }
+        fresh.iter().for_each(|&i| self.add_order(i, DIG));
+        (fresh.len(), true)
+    }
+
+    fn add_order(&mut self, i: usize, what: u8) {
+        self.flags[i] |= what;
+        if let Err(k) = self.orders.binary_search(&(i as u16)) {
+            self.orders.insert(k, i as u16);
+        }
+        for d in self.dwarves.iter_mut().filter(|d| d.job == Job::Mining) {
+            d.rest = 0;
         }
     }
 
-    pub fn marked_count(&self) -> usize { self.marks.iter().filter(|m| **m).count() }
+    /// Whether somebody could stand beside this order today, or will once the orders next to it are
+    /// carried out.
+    pub fn in_touch(&self, i: usize) -> bool {
+        let known = |c: usize| self.is_known(c) && self.tile(c).walkable();
+        World::around(i).any(known) || b"wens".iter().filter_map(|w| step(i, *w)).any(|c| self.is_order(c))
+    }
+
+    pub fn marked_count(&self) -> usize { self.orders.len() }
+
+    /// Orders on each level.
+    pub fn orders(&self) -> &[u16] { &self.orders }
 
     pub fn build(&mut self, x: usize, y: usize, tile: Tile) -> Result<(), BuildError> {
         if x >= MAP_W || y >= MAP_H {
             return Err(BuildError::OutOfMap);
         }
+        self.build_at(idx(x, y), tile)
+    }
+
+    pub fn build_at(&mut self, i: usize, tile: Tile) -> Result<(), BuildError> {
+        if i >= CELLS {
+            return Err(BuildError::OutOfMap);
+        }
         let Some((res, n)) = build_cost(tile) else { return Err(BuildError::Unsupported) };
-        if !self.get(x, y).buildable() {
+        if !self.looks_like(i).buildable() {
             return Err(BuildError::NotBuildable);
         }
-        if !tile.walkable() && self.dwarf_at(x, y).is_some() {
+        if !tile.walkable() && (self.who(i).is_some() || self.creature_at(i).is_some()) {
             return Err(BuildError::Occupied);
         }
         let slot = match res {
@@ -1229,19 +1761,25 @@ impl World {
         if !spend(slot, n) {
             return Err(BuildError::Unaffordable);
         }
-        self.set(x, y, tile);
+        self.forget_order(i);
+        self.put(i, tile);
         self.add_message(&format!("{} built.", tile.name()));
         Ok(())
     }
 
     /// Take down furniture, a door or a wall, leaving bare floor. Nothing is given back.
     pub fn dismantle(&mut self, x: usize, y: usize) -> bool {
-        let t = self.get(x, y);
+        x < MAP_W && y < MAP_H && self.dismantle_at(idx(x, y))
+    }
+
+    pub fn dismantle_at(&mut self, i: usize) -> bool {
+        let t = self.looks_like(i);
         let built = matches!(t, Tile::Bed | Tile::Table | Tile::Chair | Tile::Door | Tile::Barrel | Tile::Anvil | Tile::Wall);
-        if !built || x >= MAP_W || y >= MAP_H {
+        if !built || i >= CELLS {
             return false;
         }
-        self.set(x, y, Tile::Floor);
+        self.put(i, Tile::Floor);
+        self.see_behind(i);
         self.add_message(&format!("{} taken down.", t.name()));
         true
     }
@@ -1253,6 +1791,11 @@ impl World {
             }
             d.job = job;
             d.progress = job.first_progress();
+            if !matches!(d.errand, Errand::Flee(_)) {
+                d.errand = Errand::None;
+                d.route.clear();
+            }
+            d.rest = 0;
             let n = d.name();
             self.add_message(&match job {
                 Job::Idle => format!("{n} takes a rest from work."),
@@ -1284,11 +1827,11 @@ impl World {
     }
 
     pub fn fortress_score(&self) -> u32 {
-        let count = |f: &dyn Fn(Tile) -> bool| self.map.iter().filter(|t| f(**t)).count() as u64;
-        let rooms = count(&|t| t == Tile::Floor);
-        let furniture = count(&|t| matches!(t, Tile::Bed | Tile::Table | Tile::Chair | Tile::Anvil | Tile::Barrel));
+        let rooms = self.how_many(Tile::Floor) as u64;
+        let furniture: usize = [Tile::Bed, Tile::Table, Tile::Chair, Tile::Anvil, Tile::Barrel].iter().map(|t| self.how_many(*t)).sum();
+        let furniture = furniture as u64;
         let r = &self.resources;
-        let wealth = r.stone as u64 + r.wood as u64 * 2 + r.ore as u64 + r.metal as u64 * 5 + r.food as u64 + r.drinks as u64;
+        let wealth = r.stone as u64 + r.wood as u64 * 2 + r.ore as u64 + r.metal as u64 * 5 + r.food as u64 + r.drinks as u64 + r.gems as u64 * 8;
         let happiness: u64 = self.dwarves.iter().map(|d| d.happiness as u64).sum();
         (rooms * 2 + furniture * 10 + wealth + happiness).min(u32::MAX as u64) as u32
     }
@@ -1298,8 +1841,16 @@ impl World {
     pub fn to_saved(&self) -> Saved {
         Saved {
             version: SAVE_VERSION,
-            map: self.map.iter().map(|t| t.glyph()).collect(),
-            marks: self.marks.iter().enumerate().filter(|(_, m)| **m).map(|(i, _)| i as u16).collect(),
+            map: self.map[..LEVEL].iter().map(|t| t.glyph()).collect(),
+            marks: self.orders.iter().copied().filter(|i| !self.is_stairs_order(*i as usize)).collect(),
+            stairs: self.orders.iter().copied().filter(|i| self.is_stairs_order(*i as usize)).collect(),
+            deep: pack(self.map[LEVEL..].iter().map(|t| t.glyph())),
+            known: pack(self.flags.iter().map(|f| if f & KNOWN != 0 { 'y' } else { 'n' })),
+            creatures: self.creatures.clone(),
+            wet: self.wet.clone(),
+            flood: self.flood,
+            found: self.found,
+            goals: self.goals,
             dwarves: self.dwarves.clone(),
             resources: self.resources,
             year: self.year,
@@ -1309,7 +1860,7 @@ impl World {
             messages: self.messages.iter().cloned().collect(),
             rng: self.rng,
             arrivals: self.arrivals,
-            goals_met: self.goals_met,
+            goals_met: 0,
             dug: self.dug,
             best: self.best,
             title: self.title,
@@ -1332,17 +1883,35 @@ impl World {
             return Err(bad);
         }
         let map: Option<Vec<Tile>> = s.map.chars().map(Tile::from_glyph).collect();
-        let map = map.ok_or(LoadError::Corrupt)?;
-        let mut marks = vec![false; MAP_W * MAP_H];
-        for &m in &s.marks {
-            let m = m as usize;
-            if m >= marks.len() || !map[m].diggable() {
+        let mut map = map.ok_or(LoadError::Corrupt)?;
+        let old = s.version < 2;
+        let mut flags = vec![0; CELLS];
+        if old {
+            flags[..LEVEL].fill(KNOWN);
+            map.resize(CELLS, Tile::Rock);
+        } else {
+            let deep = unpack(&s.deep, CELLS - LEVEL).ok_or(LoadError::Corrupt)?;
+            for c in deep {
+                map.push(Tile::from_glyph(c as char).ok_or(LoadError::Corrupt)?);
+            }
+            for (f, c) in flags.iter_mut().zip(unpack(&s.known, CELLS).ok_or(LoadError::Corrupt)?) {
+                *f = if c == b'y' { KNOWN } else { 0 };
+            }
+        }
+        let mut orders = Vec::with_capacity(s.marks.len() + s.stairs.len());
+        for (&m, what) in s.marks.iter().map(|m| (m, DIG)).chain(s.stairs.iter().map(|m| (m, STAIRS))) {
+            let i = m as usize;
+            let here = |i: usize| if flags[i] & KNOWN != 0 { map[i] } else { Tile::Rock };
+            let fits = |i: usize| here(i).diggable() || (what == STAIRS && matches!(here(i), Tile::Floor | Tile::Cave | Tile::Stairs | Tile::Road));
+            if i >= CELLS || !fits(i) || flags[i] & (DIG | STAIRS) != 0 {
                 return Err(bad);
             }
-            marks[m] = true;
+            flags[i] |= what;
+            orders.push(m);
         }
+        orders.sort_unstable();
         let r = &s.resources;
-        if [r.stone, r.wood, r.food, r.ore, r.metal, r.drinks].iter().any(|v| *v > RES_CAP) {
+        if [r.stone, r.wood, r.food, r.ore, r.metal, r.drinks, r.gems].iter().any(|v| *v > RES_CAP) {
             return Err(bad);
         }
         if s.dwarves.len() > MAX_DWARVES {
@@ -1355,7 +1924,10 @@ impl World {
             let y = d.y as usize;
             if x >= MAP_W
                 || y >= MAP_H
-                || !map[idx(x, y)].walkable()
+                || d.z as usize >= LEVELS
+                || !map[cell(x, y, d.z as usize)].walkable()
+                || d.route.len() > CELLS
+                || matches!(d.errand, Errand::Dig(p) | Errand::Cut(p) | Errand::Farm(p) if p as usize >= CELLS)
                 || stats.iter().any(|v| *v > STAT_MAX)
                 || skills.iter().any(|v| *v > SKILL_MAX)
                 || d.health == 0
@@ -1369,9 +1941,26 @@ impl World {
         if chapters.is_empty() {
             chapters.push_back(Chapter { year: s.year, season: s.season, text: "Nobody had time to write before. This is where the book begins.".into() });
         }
-        Ok(World {
+        let mut creatures: Vec<Creature> = s.creatures.iter().copied().filter(|c| (c.at as usize) < CELLS).take(60).collect();
+        let wet: Vec<Wet> = s.wet.iter().copied().filter(|w| (w.at as usize) < CELLS).take(MAX_WET).collect();
+        let mut goals = s.goals;
+        if old {
+            // The first ten, one after another, was all there was.
+            goals = (1 << s.goals_met.min(10)) - 1;
+            creatures.clear();
+        }
+        let mut w = World {
             map,
-            marks,
+            flags,
+            counts: [0; Tile::ALL.len()],
+            orders,
+            creatures,
+            wet,
+            flood: s.flood.min(MAX_WET as u8),
+            found: s.found,
+            finder: Finder::default(),
+            searches: SEARCHES,
+            seen_down_to: 0,
             dwarves: s.dwarves.clone(),
             resources: *r,
             year: s.year,
@@ -1381,7 +1970,7 @@ impl World {
             messages: s.messages.iter().rev().take(MAX_MESSAGES).rev().cloned().collect(),
             rng: s.rng,
             arrivals: s.arrivals,
-            goals_met: s.goals_met.min(GOALS.len() as u8),
+            goals,
             dug: s.dug,
             best: s.best,
             title: s.title,
@@ -1391,7 +1980,24 @@ impl World {
             told: s.told,
             quiet_days: if s.quiet_days == 0 { FIRST_TALE } else { s.quiet_days },
             cat,
-        })
+        };
+        if old {
+            // The hill stands as it was. What is below it has been there all along.
+            let seed = w.deep_seed();
+            w.creatures = deep::make(&mut w.map, seed);
+        }
+        w.count();
+        w.seen_down_to = w.flags.iter().rposition(|f| f & KNOWN != 0).map_or(0, |i| i / LEVEL);
+        Ok(w)
+    }
+}
+
+/// A size in words.
+fn size(cells: usize) -> &'static str {
+    match cells {
+        0..=79 => "a small one",
+        80..=199 => "a big one",
+        _ => "so big that the light does not reach the other side",
     }
 }
 

@@ -157,7 +157,7 @@ fn resources_saturate_instead_of_wrapping() {
 #[test]
 fn score_math_does_not_overflow() {
     let mut w = World::new(1);
-    w.resources = Resources { stone: RES_CAP, wood: RES_CAP, food: RES_CAP, ore: RES_CAP, metal: RES_CAP, drinks: RES_CAP };
+    w.resources = Resources { stone: RES_CAP, wood: RES_CAP, food: RES_CAP, ore: RES_CAP, metal: RES_CAP, drinks: RES_CAP, gems: RES_CAP };
     assert!(w.fortress_score() > 0);
 }
 
@@ -483,7 +483,7 @@ fn restore_rejects_bad_data() {
     assert_eq!(t(&|s| s.version = SAVE_VERSION + 1), Err(LoadError::NewerVersion(SAVE_VERSION + 1)));
     assert_eq!(t(&|s| s.map.pop().map(|_| ()).unwrap_or(())), Err(LoadError::Corrupt));
     assert_eq!(t(&|s| s.map.replace_range(0..1, "Z")), Err(LoadError::Corrupt));
-    assert_eq!(t(&|s| s.marks.push(5000)), Err(LoadError::Corrupt));
+    assert_eq!(t(&|s| s.marks.push(60_000)), Err(LoadError::Corrupt));
     assert_eq!(t(&|s| s.marks.push(20)), Err(LoadError::Corrupt)); // top row is grass/tree, not diggable
     assert_eq!(t(&|s| s.rng = 0), Err(LoadError::Corrupt));
     assert_eq!(t(&|s| s.day = 0), Err(LoadError::Corrupt));
@@ -754,7 +754,7 @@ fn an_answer_you_cannot_pay_for_costs_nothing() {
     let mut w = World::new(3);
     for _ in 0..12 {
         until_tale(&mut w);
-        let before = Resources { stone: 0, wood: 0, food: 0, ore: 0, metal: 0, drinks: 0 };
+        let before = Resources { stone: 0, wood: 0, food: 0, ore: 0, metal: 0, drinks: 0, gems: 0 };
         w.resources = before;
         w.answer(0);
         let r = w.resources;

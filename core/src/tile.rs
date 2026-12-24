@@ -18,10 +18,21 @@ pub enum Tile {
     Tree,
     Rock,
     Ore,
+    // Below the hill, since 0.3.
+    /// Bright stone, worth something only because it is pretty.
+    Gem,
+    /// Joins this level to the one below or above if there are stairs there too.
+    Stairs,
+    /// The floor of a cave nobody dug.
+    Cave,
+    /// A mushroom as tall as a tree.
+    Fungus,
+    /// Paving, far down.
+    Road,
 }
 
 impl Tile {
-    pub const ALL: [Tile; 15] = [
+    pub const ALL: [Tile; 20] = [
         Tile::Grass,
         Tile::Wall,
         Tile::Floor,
@@ -37,6 +48,11 @@ impl Tile {
         Tile::Tree,
         Tile::Rock,
         Tile::Ore,
+        Tile::Gem,
+        Tile::Stairs,
+        Tile::Cave,
+        Tile::Fungus,
+        Tile::Road,
     ];
 
     /// One distinct character per tile; also the save encoding.
@@ -57,6 +73,11 @@ impl Tile {
             Tile::Tree => 'Y',
             Tile::Rock => '^',
             Tile::Ore => '*',
+            Tile::Gem => '%',
+            Tile::Stairs => 'X',
+            Tile::Cave => ':',
+            Tile::Fungus => 'f',
+            Tile::Road => '_',
         }
     }
 
@@ -79,18 +100,41 @@ impl Tile {
             Tile::Tree => "Tree",
             Tile::Rock => "Rock",
             Tile::Ore => "Ore vein",
+            Tile::Gem => "Bright stone",
+            Tile::Stairs => "Stairs",
+            Tile::Cave => "Cave floor",
+            Tile::Fungus => "Giant mushroom",
+            Tile::Road => "Old road",
         }
     }
 
     pub fn walkable(self) -> bool {
-        matches!(self, Tile::Grass | Tile::Floor | Tile::Door | Tile::Farm | Tile::Crop | Tile::Bed | Tile::Chair)
+        matches!(
+            self,
+            Tile::Grass
+                | Tile::Floor
+                | Tile::Door
+                | Tile::Farm
+                | Tile::Crop
+                | Tile::Bed
+                | Tile::Chair
+                | Tile::Stairs
+                | Tile::Cave
+                | Tile::Road
+        )
     }
 
-    /// Only bare floor can be built on.
-    pub fn buildable(self) -> bool { self == Tile::Floor }
+    /// Only bare floor can be built on, dug or not.
+    pub fn buildable(self) -> bool { matches!(self, Tile::Floor | Tile::Cave) }
 
     /// Can be dug out.
-    pub fn diggable(self) -> bool { matches!(self, Tile::Rock | Tile::Ore) }
+    pub fn diggable(self) -> bool { matches!(self, Tile::Rock | Tile::Ore | Tile::Gem) }
+
+    /// Something to cut for wood.
+    pub fn fellable(self) -> bool { matches!(self, Tile::Tree | Tile::Fungus) }
+
+    /// Belongs to a cave: seen as a whole by whoever breaks in.
+    pub fn open_cave(self) -> bool { matches!(self, Tile::Cave | Tile::Fungus | Tile::Water | Tile::Stairs | Tile::Road) }
 }
 
 #[cfg(test)]

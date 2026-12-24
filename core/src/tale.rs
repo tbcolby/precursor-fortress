@@ -37,14 +37,14 @@ pub const TALES: [Tale; COUNT] = [
         icon: [0xFFFF, 0x8001, 0xBC3D, 0x8421, 0xF7EF, 0x8811, 0x8BD1, 0xFC3F, 0x8421, 0x8421, 0xF66F, 0x9189, 0x9189, 0xEE77, 0x8001, 0xFFFF],
     },
     Tale {
-        title: "The pedlar",
-        text: "A pedlar has pushed a cart up the hill. The wheel is broken and the load is good timber. He would take stone for it, to mend the road.",
+        title: "The peddler",
+        text: "A peddler has pushed a cart up the hill. The wheel is broken and the load is good timber. He would take stone for it, to mend the road.",
         choices: ["Trade 10 stone for 15 wood", "Wish him luck"],
         icon: [0x0000, 0x0000, 0x7FF8, 0x4008, 0x7FF8, 0x4008, 0x7FF8, 0x400C, 0x7FFF, 0x0E00, 0x1100, 0x2A80, 0x2480, 0x2A80, 0x1100, 0x0E00],
     },
     Tale {
-        title: "A grey cat",
-        text: "A grey cat has walked in with the last cart, sat down in the hall and started to wash. {a} has already given it a name.",
+        title: "A gray cat",
+        text: "A gray cat has walked in with the last cart, sat down in the hall and started to wash. {a} has already given it a name.",
         choices: ["It can stay", "Put it out"],
         icon: [0x0000, 0x4040, 0x60C0, 0x7FC0, 0x4040, 0x5140, 0x4440, 0x4040, 0x3F86, 0x2089, 0x4049, 0x4041, 0x4042, 0x504C, 0x5150, 0x7FE0],
     },
@@ -160,12 +160,12 @@ pub(crate) fn answer(w: &mut World, p: Pending, choice: usize) -> Outcome {
         (1, _) => ("Something knocked in the deep. It was left alone.".into(), ""),
         (2, true) if spend(&mut r.stone, 10) => {
             gain(&mut r.wood, 15);
-            ("A pedlar left his timber and took ten good stones. The road has been better since.".into(), "")
+            ("A peddler left his timber and took ten good stones. The road has been better since.".into(), "")
         }
-        (2, _) => ("A pedlar went by with a broken wheel.".into(), ""),
+        (2, _) => ("A peddler went by with a broken wheel.".into(), ""),
         (3, true) => {
             w.adopt_cat(p.who);
-            (format!("A grey cat moved in. {a} says it was invited."), "the cat")
+            (format!("A gray cat moved in. {a} says it was invited."), "the cat")
         }
         (3, _) => {
             one(w, p.who, -20);
