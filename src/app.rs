@@ -467,7 +467,7 @@ impl App {
         self.dwarf = i;
         (self.cx, self.cy, self.cz) = (d.x as usize, d.y as usize, d.z as usize);
         self.corner = None;
-        self.status = format!("{}: {}.", d.name(), d.doing().to_lowercase());
+        self.status = format!("{}: {}.", d.name(), w.doing(i).to_lowercase());
     }
 
     /// What to say about an order just given.
@@ -874,7 +874,7 @@ impl App {
             return "Arrows: other corner · ⏎ dig all of it · Backspace no".into();
         }
         if let Some(d) = w.who(i) {
-            return format!("{}, {}: {} · D dwarves", d_name(w, d), w.dwarves[d].mood(), w.dwarves[d].doing().to_lowercase());
+            return format!("{}, {}: {} · D dwarves", d_name(w, d), w.dwarves[d].mood(), w.doing(d).to_lowercase());
         }
         if let Some(c) = w.creature_at(i).filter(|_| w.is_known(i)) {
             return format!("A {}. {}", c.kind.name(), c.kind.about());
@@ -896,7 +896,7 @@ impl App {
         let top = s.header(&format!("Dwarves ({} of {})", self.world.dwarves.len(), MAX_DWARVES));
         let bottom = s.footer("1 rest · 2 mine · 3 farm · 4 wood · ⏎ more · Backspace");
         let items: Vec<String> =
-            self.world.dwarves.iter().map(|d| format!("{}: {}, {}", d.name(), d.doing().to_lowercase(), d.mood())).collect();
+            self.world.dwarves.iter().enumerate().map(|(i, d)| format!("{}: {}, {}", d.name(), self.world.doing(i).to_lowercase(), d.mood())).collect();
         let rows = precursor_appkit::layout::rows_that_fit(bottom - top, s.line_height(GlyphStyle::Regular) + 4);
         let mut state = ListState { selected: self.dwarf.min(items.len().saturating_sub(1)), top: 0 };
         state.clamp(items.len(), rows);
@@ -908,7 +908,7 @@ impl App {
         let Some(d) = self.world.dwarves.get(self.dwarf) else { return };
         let top = s.header(&format!("{}, {}", d.name(), d.mood()));
         let bottom = s.footer("1 rest · 2 mine · 3 farm · 4 wood · ↑↓ next · Backspace");
-        let mut y = s.para(top + 2, bottom, GlyphStyle::Bold, d.doing()) + 6;
+        let mut y = s.para(top + 2, bottom, GlyphStyle::Bold, self.world.doing(self.dwarf)) + 6;
         let label_w = 96;
         for (name, value, max) in [
             ("Health", d.health, 100),

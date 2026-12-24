@@ -14,7 +14,7 @@ fn main() {
         w.order_stairs(cell(20, 20 + z % 2, z));
     }
     let shoot = |w: &World, name: &str, z: usize| {
-        let mut c = Canvas::new(336, 418);
+        let mut c = Canvas::new(21 * 16, 418);
         map(&mut c, w, &View { z, origin: (10, 2), cursor: (18, 18), corner: None });
         std::fs::write(format!("{dir}/{name}.pbm"), c.pbm()).unwrap();
     };

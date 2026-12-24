@@ -1,7 +1,7 @@
 //! Memory: how much the fortress holds and how much saving, loading, drawing and making one take at their worst.
 use fortress_core::canvas::Canvas;
 use fortress_core::draw::{map, View};
-use fortress_core::{cell, Job, Saved, World, LEVELS};
+use fortress_core::{cell, Job, Saved, Tile, World, LEVEL, LEVELS};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
@@ -35,21 +35,37 @@ fn main() {
     for i in 0..7 {
         w.set_job(i, if i == 6 { Job::Farming } else { Job::Mining });
     }
+    // Everybody who can come has come, all of them dig, and there is work on every level.
     peak("years of play", || {
-        for t in 0..40_000 {
-            if t % 40 == 0 && w.marked_count() < 40 {
-                let z = (t / 40) % LEVELS;
-                w.order_stairs(cell(20, 26, z));
-                w.order_block((4 + t / 97 % 30, 6 + t / 31 % 20), (8 + t / 97 % 30, 8 + t / 31 % 20), z);
-            }
+        for t in 0..20_000 {
+            w.resources.stone = 500;
+            w.resources.wood = 500;
             w.resources.food = 500;
-            if t % 500 == 0 {
-                w.answer(t / 500 % 2);
+            w.resources.drinks = 500;
+            if t % 50 == 0 {
+                for i in 0..LEVEL {
+                    if w.how_many(Tile::Bed) < 12 && w.tile(i) == Tile::Floor {
+                        let _ = w.build_at(i, Tile::Bed);
+                    }
+                }
+                for i in 0..w.dwarves.len() {
+                    w.set_job(i, Job::Mining);
+                }
+                for z in 0..LEVELS {
+                    w.order_stairs(cell(20 + z % 2, 26, z));
+                    if t % 1000 == 0 && t < 19_000 {
+                        let k = t / 1000;
+                        w.order_block((20 - k.min(18), 26 - k), (21 + k.min(17), 27), z);
+                    }
+                }
+            }
+            if w.tale().is_some() {
+                w.answer(t % 2);
             }
             w.step();
         }
     });
-    let mut c = peak("a canvas", || Canvas::new(336, 416));
+    let mut c = peak("a canvas", || Canvas::new(21 * 16, 26 * 16));
     let mut n = 0;
     peak("a picture", || {
         map(&mut c, &w, &View { z: 4, origin: (10, 2), cursor: (20, 20), corner: None });
@@ -58,5 +74,8 @@ fn main() {
     println!("{n} rectangles, {} levels seen, {} dwarves", w.deepest() + 1, w.dwarves.len());
     let text = peak("saving", || serde_json::to_vec(&w.to_saved()).unwrap());
     println!("the save is {} bytes", text.len());
+    if let Some(to) = std::env::args().nth(1) {
+        std::fs::write(to, &text).unwrap();
+    }
     peak("loading", || World::from_saved(&serde_json::from_slice::<Saved>(&text).unwrap()).unwrap());
 }

@@ -64,7 +64,7 @@ pub struct Dice(pub u32);
 impl Dice {
     pub fn below(&mut self, n: usize) -> usize {
         self.0 = self.0.wrapping_mul(0x915F_77F5).wrapping_add(0x3C6E_F35F);
-        ((self.0 ^ self.0 >> 16) as u64 * n as u64 >> 32) as usize
+        (((self.0 ^ (self.0 >> 16)) as u64 * n as u64) >> 32) as usize
     }
 }
 

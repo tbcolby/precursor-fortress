@@ -96,3 +96,25 @@ fn a_damaged_save_is_refused_and_never_panics() {
     }
     assert!(opened > 50, "{opened}");
 }
+
+#[test]
+fn a_fortress_from_0_3_opens_with_nothing_lost() {
+    for name in ["hall", "deep"] {
+        let (s, mut w) = open(&format!("0.3.0/{name}"));
+        let again = w.to_saved();
+        assert_eq!((&again.map, &again.deep, &again.known, &again.marks, &again.stairs), (&s.map, &s.deep, &s.known, &s.marks, &s.stairs));
+        assert_eq!((&again.creatures, &again.wet, &again.resources), (&s.creatures, &s.wet, &s.resources));
+        assert_eq!((&again.chapters, &again.messages, again.goals, again.found), (&s.chapters, &s.messages, s.goals, s.found));
+        assert_eq!(again.dwarves.len(), s.dwarves.len());
+        for (a, b) in again.dwarves.iter().zip(&s.dwarves) {
+            assert_eq!((a.x, a.y, a.z, a.job, a.activity, &a.errand, &a.route), (b.x, b.y, b.z, b.job, b.activity, &b.errand, &b.route));
+        }
+        for t in 0..3_000 {
+            w.step();
+            if t % 100 == 0 {
+                check(&w);
+            }
+        }
+        check_known(&w);
+    }
+}

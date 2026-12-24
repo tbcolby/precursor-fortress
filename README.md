@@ -1,12 +1,17 @@
 # precursor-fortress
 
-A small fortress-building management sim for [Precursor](https://precursor.dev), inspired by Dwarf Fortress (it is not DF and borrows nothing from it). Seven dwarves, a hand-built starter fortress with a name of its own, a map of small pictures, ten goals, twelve stories that ask you to decide something, and a chronicle that writes it all down.
+A small fortress-building management sim for [Precursor](https://precursor.dev), inspired by Dwarf Fortress (it is not DF and borrows nothing from it). Seven dwarves, a starter fortress with a name of its own, eleven levels of rock below it that nobody has seen, thirteen goals, twelve stories that ask you to decide something, and a chronicle that writes it all down.
 
 ## How it plays
 
-- The map is 40x30 tiles and fits the screen whole. Black is wall, stripes are rock, diamonds are ore, white is open floor; a box is your cursor and a cross is a dig order. Rooms (hall, three bedrooms, workshop, farm, storage) are joined by doors and corridors; a shaft runs down into the rock. On a smaller screen the map scrolls to follow the cursor.
-- Ten goals, one after another, from "Give a dwarf the mining job" to a score of 6,000. The current one is on the map screen, and the help says how to meet it. The best score is kept from one fortress to the next.
-- Mark rock or ore for digging (`m`/Enter), then give dwarves the **Mining** job. Miners walk to the nearest reachable order and dig it: +2 stone per tile, +3 ore from ore veins, and a small chance of ore from plain rock. With no orders there is no stone.
+- The world is 12 levels of 40x30 cells, drawn as 16x16 pictures. The map scrolls by half a window when the cursor gets to its edge. Brick is wall, layered lines are rock (denser the deeper you are), diamonds are ore, black with light on it is water, white is open. The strip at the right is the hill from the side: a box for each level that anybody has seen, a dash for each dwarf on it, a cross where work is waiting, and a thick box around the level you are looking at.
+- Level 0 is the hill: hall, three bedrooms, workshop, farm and storage, and a shaft into the rock. Below are clay, limestone, granite, slate and black rock. There is a cave on level 4 that goes on to level 5, a sea on level 8, another cave on level 9 and something old at the bottom.
+- What nobody has seen is drawn as rock. You can mark it for digging; you find out what it is when a miner gets there. A cave is seen as a whole by whoever breaks in.
+- Mark rock for digging (`m`/Enter), a whole block (`r`, go to the other corner, Enter), or stairs down (`g`), then give dwarves the **Mining** job. Each miner sets out for the nearest order that nobody else has taken: +2 stone per cell, +3 ore or more from ore veins, bright stones from the rarer veins, and a small chance of ore from plain rock. Deep rock takes up to four times as long; skill makes up for some of it.
+- Dig beside a lake and it runs into the tunnel, up to 25 cells of it and down the stairs first, and dries again after some weeks. Nobody drowns, but nobody likes it.
+- Four kinds of animals live down there: lantern moths that come to look at people, blind newts, slow mossbacks that eat mushrooms, and hookjaws, which bite whoever comes within a step and then want to be left alone. A bite hurts and never kills. Animals begin to move when their cave has been found.
+- Giant mushrooms grow in the caves. Woodcutters fell them for wood and food if they are nearer than the trees; new ones grow in spring.
+- Thirteen goals, one after another, from "Give a dwarf the mining job" to the bottom, level 11. The current one is on the map screen, and the help says how to meet it. The best score is kept from one fortress to the next.
 - **Farming** dwarves work the farm plots and produce food (not in winter); crops are planted each spring and harvested each autumn (+5 food per crop). **Woodcutting** dwarves go up to the surface and fell trees for wood; young trees grow each spring. Dwarves walk a tile a tick and work every third tick. Skills improve slowly with use.
 - Needs come first, then the job resumes: dwarves eat when hungry and sleep when tired, and keep the job you gave them.
 - Happiness drifts up or down with their life: food, drink, rest, a bed for everyone, and tables and chairs. Only a dwarf below 35 may throw a tantrum.
@@ -16,30 +21,33 @@ A small fortress-building management sim for [Precursor](https://precursor.dev),
 - The chronicle (`l`) keeps the founding, the stories, goals, newcomers and deaths by year and season, 60 lines at most. A dwarf's page says what they have dug and felled and what they are known for, and so does their line in the chronicle when they die. A fortress that falls or is abandoned joins the legends under the chronicle (the last 20).
 - The surface follows the seasons: flowers, leaves on the ground, snow. If the cat may stay it walks about on the map, and everybody is a little happier.
 - Resources never exceed 99,999; all stats and skills are clamped.
-- One tick is 2 seconds of real time **while the app is in front**; `f` runs 4 or 12 ticks in that time. Reading the help stops the clock. Nothing runs, and no time is made up, while another app has focus.
+- One tick is a second of real time **while the app is in front**; `f` makes it 4 or 12 ticks a second. A day is 10 ticks, a year 120 days. Reading the help stops the clock. Nothing runs, and no time is made up, while another app has focus.
 
 ## Keys
 
 | Screen | Keys |
 |---|---|
-| Map | Arrows move the cursor; `m` or Enter mark/unmark dig; `b` build; `d` dwarves; `l` chronicle; `t` the story that is waiting; `s` smelt; `w` brew; Space pause; `f` speed; `n` twice to start over; `?` or F1 help; Backspace or F4 leave |
-| Dwarves | Up/Down pick, `1` to `4` give a job, Enter detail, Backspace or F4 back |
+| Map | Arrows move the cursor; `,` and `.` (or F2 and F3) one level up or down; `m` or Enter mark/unmark dig; `r` mark a block; `g` stairs down; `b` build; `d` dwarves; `c` go to the next dwarf; `l` chronicle; `t` the story that is waiting; `s` smelt; `w` brew; Space pause; `f` speed; `n` twice to start over; `?` or F1 help; Backspace or F4 leave |
+| Block | Arrows to the other corner, Enter or `r` mark all of it (or call it off if all is marked), Backspace never mind |
+| Dwarves | Up/Down pick, `1` to `4` give a job, Enter detail, `c` show on the map, Backspace or F4 back |
 | Dwarf detail | Up/Down next dwarf; `1` idle, `2` mining, `3` farming, `4` woodcutting; Backspace or F4 back |
 | Build | Up/Down pick, Enter build at the cursor or take down what is there, Backspace or F4 back |
 | Story | Up/Down pick, Enter choose, `1` or `2` choose at once, Backspace or F4 later |
 | Chronicle, daily news | Up/Down scroll, `l` switches between the two, Backspace or F4 back |
+| Help | Right what the pictures are, Left keys, Enter or Backspace to the map |
 | Fortress fallen | Enter new fortress, `l` its story, Backspace or F4 leave |
 
 The menu key (centre of the D-pad) is consumed by Xous and never reaches the app.
 
 ## Storage
 
-PDDB dictionary `fortress`, key `fortress`: one versioned JSON blob (under 24 KB, tested: map glyphs, dig orders, dwarves, resources, calendar, messages, chronicle, RNG state). It is saved when the app leaves or goes to the background, every 600 ticks (20 minutes) of play, and when the fortress falls; only if something changed. Data that can't be read or is from a newer version is never overwritten (the game then runs unsaved), and a basis change doesn't replace a game with unsaved progress. Maps are validated on load, so a damaged save is rejected rather than trusted; damaged parts of the story are left out and the fortress still opens. Key `legends` holds the fortresses of old, written when one ends. Fortresses from before 0.2 open as they were, get a name and start their chronicle from that day; their dwarves go by new names.
+PDDB dictionary `fortress`, key `fortress`: one versioned JSON blob (12 to 35 KB: map, what has been seen, orders, dwarves, resources, calendar, messages, chronicle, RNG state). It is saved when the app leaves or goes to the background, every 600 ticks (10 minutes at normal speed) of play, and when the fortress falls; only if something changed. Data that can't be read or is from a newer version is never overwritten (the game then runs unsaved), and a basis change doesn't replace a game with unsaved progress. Maps are validated on load, so a damaged save is rejected rather than trusted; damaged parts of the story are left out and the fortress still opens. Key `legends` holds the fortresses of old, written when one ends. Every fortress saved since the first version opens: 0.2's hill is kept to the last cell, and what is under it is made from the fortress's name, so it is the same each time. Fortresses from before 0.2 also get a name and start their chronicle from that day.
 
 ## Limitations
 
-- Dwarves don't haul, build or fight; jobs are Idle, Mining, Farming and Woodcutting. There is no z-level, water flow, or combat.
-- Layout hasn't been checked on a device. Renode capture not yet run: `capture.py` is written but not executed; verification so far is the hosted build, clippy, lint and host tests.
+- Dwarves don't haul or fight; jobs are Idle, Mining, Farming and Woodcutting. Water is a flood that spreads and dries, not a simulation of water.
+- It has run in an emulator that runs the real Xous, never on a device. `capture.py` for Renode is written but has not been run.
+- Level changes are drawn at most six times a second, so that holding the key never makes the screen flicker.
 
 ## Building
 
@@ -54,13 +62,18 @@ Host tests alone: `cd core && cargo test`.
 ## Layout
 
 ```
-core/src/tile.rs      tiles, glyphs, walkability
-core/src/draw.rs      the map as rectangles
+core/src/tile.rs      tiles, their signs in the save, what can be walked, dug and built on
+core/src/world.rs     the hill, dwarves, economy, calendar, orders, save format
+core/src/deep.rs      what is under the hill, made from one number
+core/src/life.rs      animals and water
+core/src/path.rs      finding a way
 core/src/tale.rs      the twelve stories, their pictures and what comes of them
-core/src/world.rs     map generation, dwarf AI, economy, calendar, save format
-core/tests/sim.rs     connectivity, long-run bounds, economy, save/restore tests
-src/main.rs, app.rs   GAM registration, key mapping, drawing, saving
-capture.py            Renode capture sequence (not yet run)
+core/src/canvas.rs    a one-bit picture in memory
+core/src/art.rs       every picture on the map
+core/src/draw.rs      the map, the gauge and the cursor
+core/tests/           random games, old saves, rules
+core/examples/        pictures of the map, memory use
+src/main.rs, app.rs   GAM registration, key mapping, screens, saving
 ```
 
 ## Author

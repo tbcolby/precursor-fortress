@@ -1325,13 +1325,15 @@ impl World {
     }
 
     fn look_for_work(&mut self, i: usize) {
-        if self.dwarves[i].rest > 0 {
+        // 1 is due again, but nothing found the last time; 0 has not looked yet.
+        if self.dwarves[i].rest > 1 {
             self.dwarves[i].rest -= 1;
             return;
         }
         if self.searches == 0 {
             return;
         }
+        self.dwarves[i].rest = 0;
         let taken = |w: &World, e: Errand| w.dwarves.iter().any(|d| d.errand == e);
         let found = match self.dwarves[i].job {
             Job::Idle => false,
@@ -1359,8 +1361,19 @@ impl World {
         };
         if !found {
             // Nothing to do or no way there. Look again in a while.
-            self.dwarves[i].rest = 6;
+            self.dwarves[i].rest = 7;
         }
+    }
+
+    /// What a dwarf is doing, seen with everything that is going on.
+    pub fn doing(&self, i: usize) -> &'static str {
+        let d = &self.dwarves[i];
+        let waits = d.activity == Activity::Working && d.job == Job::Mining && d.progress == Progress::Waiting && d.errand == Errand::None;
+        let claimed = |p: u16| self.dwarves.iter().any(|d| d.errand == Errand::Dig(p));
+        if waits && d.rest > 0 && self.orders.iter().any(|p| !claimed(*p)) {
+            return "No way to the marked rock";
+        }
+        d.doing()
     }
 
     /// Cells from which an order can be carried out: beside it, or on it if that can be stood on.
