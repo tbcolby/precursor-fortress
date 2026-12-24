@@ -125,9 +125,28 @@ fn a_fortress_from_0_3_opens_with_nothing_lost() {
 fn a_fortress_from_0_4_opens_exactly_as_it_was() {
     for name in ["people", "deep", "grave"] {
         let (s, mut w) = open(&format!("0.4.0/{name}"));
+        // Everything 0.4 knew of, word for word. What came later has its usual value.
+        let mut again = w.to_saved();
+        assert!(again.heaps.is_empty() && again.makers.is_empty() && again.plan == Default::default());
+        again.version = s.version;
         let json = |s: &Saved| serde_json::to_string(s).unwrap();
-        assert_eq!(json(&w.to_saved()), json(&s));
+        assert_eq!(json(&again), json(&s));
         assert_eq!(w.graves.is_empty(), name != "grave");
+        for _ in 0..3_000 {
+            w.step();
+        }
+        check(&w);
+    }
+}
+
+#[test]
+fn a_fortress_since_0_5_opens_exactly_as_it_was() {
+    for name in ["0.5.0/work", "0.5.0/stores"] {
+        let (s, mut w) = open(name);
+        let mut again = w.to_saved();
+        again.version = s.version;
+        assert_eq!(serde_json::to_string(&again).unwrap(), serde_json::to_string(&s).unwrap(), "{name}");
+        assert!(!w.heaps.is_empty() || w.dwarves.iter().any(|d| d.load.is_some() || d.pick.is_some()));
         for _ in 0..3_000 {
             w.step();
         }

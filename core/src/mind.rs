@@ -155,9 +155,10 @@ pub enum What {
     NewFear,
     Quarrel,
     Chair,
+    Made,
 }
 
-const WHATS: [What; 22] = [
+const WHATS: [What; 23] = [
     What::FirstDown,
     What::Bitten,
     What::SawBite,
@@ -180,6 +181,7 @@ const WHATS: [What; 22] = [
     What::NewFear,
     What::Quarrel,
     What::Chair,
+    What::Made,
 ];
 
 /// In a save it is six small numbers.
@@ -230,7 +232,7 @@ impl What {
             What::Evening => 2,
             What::FirstDown => 3,
             What::Bedside => 4,
-            What::Cave | What::Gem | What::Feast => 5,
+            What::Cave | What::Gem | What::Feast | What::Made => 5,
             What::Friends | What::Cared | What::NamedAnimal => 6,
             What::Mended | What::Overcame => 8,
         }
@@ -255,9 +257,10 @@ pub enum Why {
     Noise,
     Table,
     Feast,
+    Pick,
 }
 
-const WHYS: [Why; 13] = [
+const WHYS: [Why; 14] = [
     Why::Before,
     Why::Meals,
     Why::Work,
@@ -271,6 +274,7 @@ const WHYS: [Why; 13] = [
     Why::Noise,
     Why::Table,
     Why::Feast,
+    Why::Pick,
 ];
 
 impl Why {
@@ -289,6 +293,7 @@ impl Why {
             Why::Noise => "because one likes to talk and the other likes quiet".into(),
             Why::Table => "since a table was broken".into(),
             Why::Feast => "since the feast".into(),
+            Why::Pick => "since one of them made a good pick and the other got it".into(),
         }
     }
 }
@@ -566,6 +571,7 @@ impl World {
             What::NewFear => format!("how the fear began, on level {n}"),
             What::Quarrel => format!("a quarrel with {who}"),
             What::Chair => format!("losing the chair to {who}"),
+            What::Made => "making a trinket of metal and bright stone".into(),
         }
     }
 

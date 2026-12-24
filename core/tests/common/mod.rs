@@ -2,6 +2,7 @@
 #![allow(dead_code)]
 
 use fortress_core::path::step;
+use fortress_core::work::{CARRY, MAX_HEAPS, RECIPES};
 use fortress_core::*;
 
 /// Cells that can be walked to from `start`.
@@ -25,7 +26,7 @@ pub fn reach(w: &World, start: usize) -> Vec<bool> {
 
 pub fn check(w: &World) {
     let r = &w.resources;
-    for v in [r.stone, r.wood, r.food, r.ore, r.metal, r.drinks, r.gems] {
+    for v in [r.stone, r.wood, r.food, r.ore, r.metal, r.drinks, r.gems, r.picks, r.trinkets] {
         assert!(v <= RES_CAP);
     }
     assert!(w.dwarves.len() <= MAX_DWARVES && w.day >= 1 && w.day <= DAYS_PER_SEASON);
@@ -34,7 +35,13 @@ pub fn check(w: &World) {
         assert!(w.tile(d.at()).walkable(), "{} stands in {:?} at {:?}", d.name(), w.tile(d.at()), xyz(d.at()));
         assert!(w.is_known(d.at()), "{} is where nobody has been", d.name());
         assert!([d.happiness, d.hunger, d.energy, d.health].iter().all(|v| *v <= 100) && d.health > 0);
-        assert!([d.skill_mining, d.skill_farming, d.skill_cutting].iter().all(|v| *v <= 20));
+        assert!(d.load.is_none_or(|l| l.n > 0 && l.n <= CARRY), "{:?}", d.load);
+        assert!([d.skill_mining, d.skill_farming, d.skill_cutting, d.skill_making].iter().all(|v| *v <= 20));
+    }
+    assert!(w.heaps.len() <= MAX_HEAPS);
+    for (k, h) in w.heaps.iter().enumerate() {
+        assert!(h.n > 0 && w.tile(h.at as usize).walkable(), "{h:?} in {:?}", w.tile(h.at as usize));
+        assert!(w.heaps[..k].iter().all(|o| (o.at, o.good) != (h.at, h.good)));
     }
     for k in &w.creatures {
         let t = w.tile(k.at as usize);
@@ -88,7 +95,7 @@ pub fn meddle(w: &mut World, d: &mut Dice) {
         }
         None => cell(d.below(MAP_W), d.below(MAP_H), z),
     };
-    match d.below(12) {
+    match d.below(13) {
         0..=2 => {
             w.order_dig(i);
         }
@@ -100,16 +107,19 @@ pub fn meddle(w: &mut World, d: &mut Dice) {
             w.order_stairs(i);
         }
         6 => {
-            let t = [Tile::Bed, Tile::Table, Tile::Chair, Tile::Door, Tile::Wall, Tile::Barrel, Tile::Anvil][d.below(7)];
+            let t = [Tile::Bed, Tile::Table, Tile::Chair, Tile::Door, Tile::Wall, Tile::Barrel, Tile::Anvil, Tile::Store, Tile::Furnace, Tile::Still, Tile::Bench][d.below(11)];
             w.build_at(i, t).ok();
         }
         7 => {
             w.dismantle_at(i);
         }
-        8 | 9 => w.set_job(d.below(13), Job::ALL[[1, 1, 1, 2, 2, 3, 0][d.below(7)]]),
+        8 | 9 => w.set_job(d.below(13), Job::ALL[[1, 1, 1, 2, 2, 3, 0, 4, 5, 6, 6][d.below(11)]]),
         10 => {
-            w.smelt_ore();
-            w.brew_drinks();
+            w.ask_for(d.below(RECIPES.len()));
+        }
+        11 => {
+            w.plan.shift(d.below(5), d.below(2) == 0);
+            w.plan.more(d.below(6), d.below(2) == 0);
         }
         _ => {
             w.answer(d.below(2));

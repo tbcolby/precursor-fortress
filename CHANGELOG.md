@@ -1,5 +1,16 @@
 # Changes
 
+## 0.5.0: Work that runs itself
+
+- **People see for themselves what needs doing.** Whoever has no job of their own takes the first thing the fortress needs: farm, make, carry, cut wood, dig. Press `o` to change what comes first, and how much food, drink, wood, metal, picks and trinkets there should always be.
+- **Things have to be carried.** Stone, ore and bright stones lie where they were dug, the harvest lies in the fields, and somebody brings it all to a store. You see it on the map, on the ground and on their backs. A store is free to build (`b`); the side of a barrel will do.
+- **Things are made of things.** A furnace makes metal from ore, a still makes drinks from food, an anvil makes good picks, and a bench makes trinkets of metal and bright stone. `i` shows the stores and what can be made of them; `s` and `w` ask for one more.
+- **A good pick has a maker.** A miner digs half as fast again with one, and knows who made it. That has begun friendships.
+- Three new jobs: `5` make, `6` carry, `7` anything. With a job of their own people do that first and help out when there is none left. In a fortress from before, whoever was resting goes on resting until you press `7`.
+- **Moving about the map is quicker**: only what has changed is painted. A step takes a hundredth of a second or two; going to another level or half a window on takes about an eighth (in an emulator at 100 MHz), and it waits a quarter of a second before the next, so that nothing large flickers.
+- It needs less memory, most of all when it saves. A turn with twelve people at work still takes 2 thousandths of a second, 23 at the worst.
+- Smelting and brewing need a furnace and a still now. New fortresses begin with a still.
+
 ## 0.4.0: People
 
 - **Everybody is somebody now.** Each dwarf likes two things, most are afraid of one, and there are friends and people who don't speak. Press `d`, pick one and press Enter: a portrait, how they are and why, who matters to them, and what they remember.

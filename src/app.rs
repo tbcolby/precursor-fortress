@@ -9,6 +9,7 @@ use fortress_core::canvas::{Canvas, Rect, Sprite};
 use fortress_core::deep::stone;
 use fortress_core::draw::{self, View};
 use fortress_core::{build_cost, cell, Designation, Job, Tile, World, GOALS, LEVELS, MAP_H, MAP_W, MAX_DWARVES};
+use fortress_core::work::RECIPES;
 use gam::menu::{PixelColor, Point};
 use gam::GlyphStyle;
 use precursor_appkit::keys::Key;
@@ -17,6 +18,10 @@ use precursor_appkit::rng::Trng;
 use precursor_appkit::screen::Screen;
 use precursor_appkit::store::Store;
 
+// By path, so that a build that takes in this file alone finds it too.
+#[path = "app/plan.rs"]
+mod plan;
+
 const STATE_KEY: &str = "fortress";
 /// The fortresses that fell or were abandoned.
 const LEGENDS_KEY: &str = "legends";
@@ -24,8 +29,19 @@ const MAX_LEGENDS: usize = 20;
 /// Also save every this many ticks while playing: at most ten minutes are ever lost.
 const AUTOSAVE_TICKS: u32 = 600;
 
-const BUILD_OPTIONS: [Tile; 7] =
-    [Tile::Bed, Tile::Table, Tile::Chair, Tile::Door, Tile::Wall, Tile::Barrel, Tile::Anvil];
+const BUILD_OPTIONS: [Tile; 11] = [
+    Tile::Bed,
+    Tile::Table,
+    Tile::Chair,
+    Tile::Door,
+    Tile::Wall,
+    Tile::Store,
+    Tile::Barrel,
+    Tile::Still,
+    Tile::Furnace,
+    Tile::Anvil,
+    Tile::Bench,
+];
 
 /// What F steps through: the name, milliseconds between two beats, turns of the world in a beat.
 const SPEEDS: [(&str, usize, u32); 3] = [("", 1000, 1), ("x4", 250, 1), ("x12", 250, 3)];
@@ -36,6 +52,8 @@ const MOVE_MS: u64 = 260;
 
 /// How long a line about your last key stays before the news comes back.
 const STATUS_MS: usize = 5000;
+
+const JOB_KEYS: &str = "1 rest 2 mine 3 farm 4 wood 5 make 6 carry 7 any";
 
 /// The build menu's last row.
 const TAKE_DOWN: &str = "Take down what is here";
@@ -58,6 +76,9 @@ enum Page {
     News,
     Tale,
     Help,
+    /// What comes first, and what should always be there.
+    Orders,
+    Stores,
 }
 
 pub struct App {
@@ -84,6 +105,9 @@ pub struct App {
     origin: (usize, usize),
     dwarf: usize,
     build: ListState,
+    /// The row picked on the pages about work, and what came of the last key there.
+    row: usize,
+    said: String,
     log_scroll: usize,
     paused: bool,
     /// Index into [`SPEEDS`].
@@ -138,6 +162,8 @@ impl App {
             origin: (0, 0),
             dwarf: 0,
             build: ListState::default(),
+            row: 0,
+            said: String::new(),
             log_scroll: 0,
             paused: false,
             speed: 0,
@@ -311,6 +337,8 @@ impl App {
             Page::Build => self.key_build(key),
             Page::Log | Page::News => self.key_log(key),
             Page::Tale => self.key_tale(key),
+            Page::Orders => self.key_orders(key),
+            Page::Stores => self.key_stores(key),
             Page::Help => {
                 match key {
                     Key::Right | Key::Down => self.help_page = 1,
@@ -401,20 +429,13 @@ impl App {
                     self.log_scroll = 0;
                     self.page = Page::Log;
                 }
-                's' => {
-                    if self.world.smelt_ore() {
-                        self.dirty = true;
-                    } else {
-                        self.status = "Smelting needs 3 ore. Dig for the diamonds.".into();
-                    }
+                's' => self.status = self.ask(0),
+                'w' => self.status = self.ask(1),
+                'o' => {
+                    self.row = 0;
+                    self.page = Page::Orders;
                 }
-                'w' => {
-                    if self.world.brew_drinks() {
-                        self.dirty = true;
-                    } else {
-                        self.status = "Brewing needs 5 food.".into();
-                    }
-                }
+                'i' => self.open_stores(),
                 ' ' => {
                     self.paused = !self.paused;
                     self.status = if self.paused { "Time stands still. Space goes on.".into() } else { "Time goes on.".into() };
@@ -490,8 +511,8 @@ impl App {
 
     /// What to say about an order just given.
     fn ordered(&self, what: String) -> String {
-        if !self.world.dwarves.iter().any(|d| d.job == Job::Mining) {
-            "Marked, but nobody is a miner. Press D.".into()
+        if !self.world.dwarves.iter().any(|d| d.job != Job::Idle) {
+            "Marked, but nobody has any work. Press D.".into()
         } else if self.corner.is_none() && !self.world.in_touch(self.here()) {
             "Marked. Somebody has to dig a way there first.".into()
         } else {
@@ -542,7 +563,7 @@ impl App {
             Key::Up => self.dwarf = self.dwarf.saturating_sub(1),
             Key::Down => self.dwarf = (self.dwarf + 1).min(n.saturating_sub(1)),
             Key::Enter if n > 0 => self.page = Page::Detail,
-            Key::Char(c @ '1'..='4') => self.give_job(c),
+            Key::Char(c @ '1'..='7') => self.give_job(c),
             Key::Char('c' | 'C') => self.show_dwarf(),
             _ => {}
         }
@@ -561,7 +582,7 @@ impl App {
             k if k.is_back() => self.page = Page::Dwarves,
             Key::Up => self.dwarf = self.dwarf.saturating_sub(1),
             Key::Down => self.dwarf = (self.dwarf + 1).min(self.world.dwarves.len().saturating_sub(1)),
-            Key::Char(c @ '1'..='4') => self.give_job(c),
+            Key::Char(c @ '1'..='7') => self.give_job(c),
             Key::Char('c' | 'C') => self.show_dwarf(),
             _ => {}
         }
@@ -679,6 +700,8 @@ impl App {
                 Page::News => self.draw_log(),
                 Page::Tale => self.draw_tale(),
                 Page::Help => self.draw_help(),
+                Page::Orders => self.draw_orders(),
+                Page::Stores => self.draw_stores(),
             }
         }
         self.screen.flush();
@@ -927,7 +950,14 @@ impl App {
         if let Some(g) = w.grave_at(i) {
             return format!("Here lies {}. {}", g.name(), g.line);
         }
+        if let Some(h) = w.heap_at(i) {
+            let more = w.heaps.iter().filter(|o| o.at == h.at).count() > 1;
+            return format!("{}{} lying here, to be carried to a store", plan::amount(h.good, h.n as u32), if more { " and more" } else { "" });
+        }
         let t = w.looks_like(i);
+        if let Some(r) = RECIPES.iter().position(|r| r.at == t) {
+            return format!("{}: {} · I stores", t.name(), plan::recipe_text(r));
+        }
         let name = if w.is_order(i) { "To dig" } else { t.name() };
         let what = match t {
             _ if w.is_order(i) => "M call it off",
@@ -942,7 +972,7 @@ impl App {
     fn draw_dwarves(&mut self) {
         let s = &self.screen;
         let top = s.header(&format!("Dwarves ({} of {})", self.world.dwarves.len(), MAX_DWARVES));
-        let bottom = s.footer("1 rest · 2 mine · 3 farm · 4 wood · ⏎ more · Backspace");
+        let bottom = s.footer(JOB_KEYS);
         let w = &self.world;
         let n = w.dwarves.len();
         if n == 0 {
@@ -973,7 +1003,7 @@ impl App {
         let w = &self.world;
         let Some(d) = w.dwarves.get(self.dwarf) else { return };
         let top = s.header(&format!("{}, {}", d.name(), d.mood()));
-        let bottom = s.footer("1 rest · 2 mine · 3 farm · 4 wood · C on the map · ↑↓ next");
+        let bottom = s.footer(JOB_KEYS);
         let right = s.size().x - 6;
         let small = s.line_height(GlyphStyle::Small);
         s.frame(Point::new(6, top + 4), Point::new(61, top + 59), 2);
@@ -992,7 +1022,11 @@ impl App {
             }
         }
         y += 2 * small + 1;
-        let skills = format!("Skill in mining {}, farming {}, woodcutting {} of 20.", d.skill_mining, d.skill_farming, d.skill_cutting);
+        let mut skills =
+            format!("Skill of 20: mining {}, farming {}, wood {}, making {}.", d.skill_mining, d.skill_farming, d.skill_cutting, d.skill_making);
+        if let Some(maker) = w.pick_from(self.dwarf) {
+            skills.push_str(&format!(" Digs with a good pick{maker}."));
+        }
         y = s.para(y, bottom, GlyphStyle::Small, &skills) + 3;
         let m = &d.mind;
         let fear = m.fear.map_or(String::new(), |f| format!(" Afraid of {}.", f.text()));
@@ -1022,6 +1056,7 @@ impl App {
         let items: Vec<String> = BUILD_OPTIONS
             .iter()
             .map(|t| match build_cost(*t) {
+                Some((_, 0)) => format!("{} (free)", t.name()),
                 Some((res, n)) => format!("{} ({} {})", t.name(), n, res),
                 None => t.name().to_string(),
             })
@@ -1036,8 +1071,12 @@ impl App {
             Some(Tile::Table | Tile::Chair) => "Somewhere to sit makes everyone happier.",
             Some(Tile::Door) => "For looks: dwarves walk through it.",
             Some(Tile::Wall) => "Nobody can pass. Don't wall anyone in.",
-            Some(Tile::Barrel) => "Adds to the score.",
-            Some(Tile::Anvil) => "Adds to the score. Smelt ore to get metal.",
+            Some(Tile::Store) => "People carry what lies about to the nearest store.",
+            Some(Tile::Barrel) => "Things are put down beside it, as in a store.",
+            Some(Tile::Still) => "Food is brewed into drinks here.",
+            Some(Tile::Furnace) => "Ore is smelted into metal here. You find ore in the rock.",
+            Some(Tile::Anvil) => "Good picks are made here. A miner with one digs faster.",
+            Some(Tile::Bench) => "Trinkets are made here, from metal and bright stone.",
             _ => "Leaves bare floor. You get nothing back.",
         };
         s.para(y + 2, bottom, GlyphStyle::Regular, about);
@@ -1125,8 +1164,9 @@ impl App {
             ("D", "dwarves: see them, give them jobs"),
             ("C", "find the next dwarf on the map"),
             ("B", "build, or take something down"),
-            ("S", "smelt 3 ore into 2 metal"),
-            ("W", "brew 5 food into 8 drinks"),
+            ("O", "orders: what comes first, what to have"),
+            ("I", "the stores, and what can be made"),
+            ("S and W", "smelt or brew once more"),
             ("L", "the story so far, and the news"),
             ("T", "answer whoever is waiting"),
             ("Space", "stop time, or let it run"),
@@ -1146,8 +1186,7 @@ impl App {
             y + 6,
             bottom,
             GlyphStyle::Regular,
-            "Miners dig what you mark. Farmers grow food, except in winter. Spare beds bring migrants. Without food they starve. To get to know somebody, press D, pick them and press Enter. \
-             Time runs only while this app is in front.",
+            "People see for themselves what needs doing; a job of their own comes first. Spare beds bring migrants. Without food they starve. Time runs only while this app is in front.",
         );
     }
 }

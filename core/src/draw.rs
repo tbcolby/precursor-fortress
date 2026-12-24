@@ -5,7 +5,7 @@
 use crate::art;
 use crate::canvas::{Canvas, Sprite};
 use crate::path::step;
-use crate::world::{cell, Season, LEVEL, LEVELS, MAP_H, MAP_W};
+use crate::world::{cell, Season, CELLS, LEVEL, LEVELS, MAP_H, MAP_W};
 use crate::mind::Want;
 use crate::{Activity, Errand, Progress, Tile, World};
 
@@ -265,6 +265,10 @@ fn ground(c: &mut Canvas, w: &World, at: (usize, usize, usize), px: i32, py: i32
         Tile::Anvil => c.put(&art::ANVIL, px, py),
         Tile::Barrel => c.put(&art::BARREL, px, py),
         Tile::Fungus => c.put(&art::FUNGUS, px, py),
+        Tile::Store => c.put(&art::STORE, px, py),
+        Tile::Furnace => c.put(&art::FURNACE, px, py),
+        Tile::Still => c.put(&art::STILL, px, py),
+        Tile::Bench => c.put(&art::BENCH, px, py),
         Tile::Stairs => c.put(stairs(w, i), px, py),
     }
     if w.is_wet(i) {
@@ -279,7 +283,7 @@ fn ground(c: &mut Canvas, w: &World, at: (usize, usize, usize), px: i32, py: i32
 }
 
 /// The pictures and what they are, for the help: ground first, then what lives there.
-pub const LEGEND: [(&str, &Sprite); 20] = [
+pub const LEGEND: [(&str, &Sprite); 24] = [
     ("Ore", &art::ORE),
     ("Bright stone", &art::GEM),
     ("Stairs down", &art::STAIRS_DOWN),
@@ -299,6 +303,10 @@ pub const LEGEND: [(&str, &Sprite); 20] = [
     ("Hookjaw: bites", &art::HOOKJAW),
     ("Cat", &art::CAT),
     ("Grave", &art::GRAVE),
+    ("Store", &art::STORE),
+    ("Furnace", &art::FURNACE),
+    ("Still", &art::STILL),
+    ("Bench", &art::BENCH),
     ("Quarrel", &art::CROSS),
 ];
 
@@ -324,6 +332,14 @@ pub fn map(c: &mut Canvas, w: &World, v: &View) {
     }
     let base = cell(0, 0, v.z);
     let here = |i: usize| (base..base + LEVEL).contains(&i).then(|| spot((i - base) % MAP_W, (i - base) / MAP_W)).flatten();
+    // The same thing in the same place is drawn once: only the first heap of a cell shows.
+    let mut last = CELLS;
+    for h in w.heaps.iter().filter(|h| w.is_known(h.at as usize)) {
+        if let Some((px, py)) = here(h.at as usize).filter(|_| last != h.at as usize) {
+            c.put(&art::STORES[h.good as usize], px + 2, py + 4);
+            last = h.at as usize;
+        }
+    }
     if let Some((px, py)) = w.cat.and_then(|(x, y)| here(cell(x as usize, y as usize, 0))) {
         c.put(&art::CAT, px, py);
     }
@@ -339,6 +355,9 @@ pub fn map(c: &mut Canvas, w: &World, v: &View) {
             continue;
         }
         c.put(&art::person(d.looks()), px, py);
+        if d.load.is_some() {
+            c.put(&art::SACK, px, py);
+        }
         if matches!(d.activity, Activity::Eating(_)) {
             c.put(&art::MEAL, px, py);
         } else if let Errand::Free { want: Want::Friend(_) | Want::Bedside(_), .. } = d.errand {

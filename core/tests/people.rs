@@ -50,7 +50,7 @@ fn check_people(w: &World, before: &World) {
                 What::FirstDown => assert!(m.n == d.z && m.n > old.deepest),
                 What::Bitten => assert!(news_has(w, 12, &format!("A hookjaw bit {}", d.name()))),
                 What::Lost => assert!(before.dwarves.iter().any(|o| o.name == m.who) && w.dwarves.iter().all(|o| o.name != m.who)),
-                What::Gem => assert!(w.resources.gems > before.resources.gems),
+                What::Gem => assert!(w.all_of(fortress_core::work::Good::Gems) > before.all_of(fortress_core::work::Good::Gems)),
                 What::Cave => assert!(w.has_found_any_cave()),
                 What::Overcame => assert!(old.mind.fear.is_some()),
                 What::NewFear => assert!(d.mind.fear.is_some() && news_has(w, 14, &format!("Since then {} is afraid", d.name()))),

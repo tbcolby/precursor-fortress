@@ -9,6 +9,7 @@ pub mod mind;
 pub mod path;
 pub mod tale;
 pub mod tile;
+pub mod work;
 pub mod world;
 
 pub use tile::Tile;

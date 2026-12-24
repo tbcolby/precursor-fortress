@@ -1,21 +1,24 @@
 # precursor-fortress
 
-A small fortress-building management sim for [Precursor](https://precursor.dev), inspired by Dwarf Fortress (it is not DF and borrows nothing from it). Seven dwarves who like, fear and remember things, a starter fortress with a name of its own, eleven levels of rock below it that nobody has seen, thirteen goals, twelve stories that ask you to decide something, and a chronicle that writes it all down.
+A small fortress-building management sim for [Precursor](https://precursor.dev), inspired by Dwarf Fortress (it is not DF and borrows nothing from it). Seven dwarves who like, fear and remember things, a starter fortress with a name of its own, eleven levels of rock below it that nobody has seen, fourteen goals, twelve stories that ask you to decide something, and a chronicle that writes it all down.
 
 ## How it plays
 
 - The world is 12 levels of 40x30 cells, drawn as 16x16 pictures. The map scrolls by half a window when the cursor gets to its edge. Brick is wall, layered lines are rock (denser the deeper you are), diamonds are ore, black with light on it is water, white is open. The strip at the right is the hill from the side: a box for each level that anybody has seen, a dash for each dwarf on it, a cross where work is waiting, and a thick box around the level you are looking at.
 - Level 0 is the hill: hall, three bedrooms, workshop, farm and storage, and a shaft into the rock. Below are clay, limestone, granite, slate and black rock. There is a cave on level 4 that goes on to level 5, a sea on level 8, another cave on level 9 and something old at the bottom.
 - What nobody has seen is drawn as rock. You can mark it for digging; you find out what it is when a miner gets there. A cave is seen as a whole by whoever breaks in.
-- Mark rock for digging (`m`/Enter), a whole block (`r`, go to the other corner, Enter), or stairs down (`g`), then give dwarves the **Mining** job. Each miner sets out for the nearest order that nobody else has taken: +2 stone per cell, +3 ore or more from ore veins, bright stones from the rarer veins, and a small chance of ore from plain rock. Deep rock takes up to four times as long; skill makes up for some of it.
+- Mark rock for digging (`m`/Enter), a whole block (`r`, go to the other corner, Enter), or stairs down (`g`), and somebody comes to dig it. Each sets out for the nearest order that nobody else has taken: +2 stone per cell, +3 ore or more from ore veins, bright stones from the rarer veins, and a small chance of ore from plain rock. Deep rock takes up to four times as long; skill makes up for some of it.
 - Dig beside a lake and it runs into the tunnel, up to 25 cells of it and down the stairs first, and dries again after some weeks. Nobody drowns, but nobody likes it.
 - Four kinds of animals live down there: lantern moths that come to look at people, blind newts, slow mossbacks that eat mushrooms, and hookjaws, which bite whoever comes within a step and then want to be left alone. A bite hurts and never kills. Animals begin to move when their cave has been found.
 - Giant mushrooms grow in the caves. Woodcutters fell them for wood and food if they are nearer than the trees; new ones grow in spring.
-- Thirteen goals, one after another, from "Give a dwarf the mining job" to the bottom, level 11. The current one is on the map screen, and the help says how to meet it. The best score is kept from one fortress to the next.
-- **Farming** dwarves work the farm plots and produce food (not in winter); crops are planted each spring and harvested each autumn (+5 food per crop). **Woodcutting** dwarves go up to the surface and fell trees for wood; young trees grow each spring. Dwarves walk a tile a tick and work every third tick. Skills improve slowly with use.
+- **Work runs itself.** Everybody has a job: a kind of work that comes first for them (mining, farming, woodcutting, making, carrying), "anything", or rest. Whoever has nothing of their own to do takes the first thing the fortress needs, in the order on the orders page (`o`): farm if food is short, make what is missing, carry, cut wood if wood is short, dig. The same page says how much of six things there should always be.
+- What is dug lies where it fell, the harvest lies in the fields. People carry up to ten at a time to the nearest store or barrel; only what is there counts as in the stores. Without any store it all stays where it is.
+- Four recipes: 3 ore make 2 metal (furnace), 5 food make 8 drinks (still), 3 metal and 1 wood make a good pick (anvil), a bright stone and 1 metal make a trinket (bench). A good pick strikes every second tick instead of every third; whoever takes it knows who made it.
+- Fourteen goals, one after another, from "Dig into the rock" to the bottom, level 11. The current one is on the map screen, and the help says how to meet it. The best score is kept from one fortress to the next.
+- **Farming** dwarves work the farm plots and produce food (not in winter); crops are planted each spring and harvested each autumn (5 food per crop). **Woodcutting** dwarves go up to the surface and fell trees for wood; young trees grow each spring. Dwarves walk a tile a tick and work every third tick. Skills improve slowly with use.
 - Needs come first, then the job resumes: dwarves eat when hungry and sleep when tired, and keep the job you gave them.
 - Happiness drifts up or down with their life: food, drink, rest, a bed for everyone, and tables and chairs. Only a dwarf below 35 may throw a tantrum.
-- Build on bare floor: bed, table, chair, door, barrel (wood), wall (stone), anvil (metal). Smelt 3 ore into 2 metal (`s`), brew 5 food into 8 drinks (`w`). Every stock and all furniture count toward the score. The build menu can also take down what is under the cursor; nothing is given back.
+- Build on bare floor: bed, table, chair, door, barrel, still, bench (wood), wall, furnace (stone), anvil (metal), store (free). Every stock and all furniture count toward the score. The build menu can also take down what is under the cursor; nothing is given back.
 - Migrants arrive (about three events in ten, one event every 50 ticks) only if you own more beds than dwarves, up to 12 dwarves. A dwarf with maximum hunger and no food loses health and dies; when the last dwarf dies the fortress falls and you can start a new one.
 - Now and then somebody comes to you with something: three knocks from the other side of the rock, a quarrel about a chair, a star in the grass. Time stops until you choose. Backspace puts it off (`t` opens it again); if you never answer, the second choice happens by itself before the next story. Each of the twelve comes once before any comes twice, the first on day 4 or 5 and then every 12 to 23 days. Some end differently from one fortress to the next.
 - Each dwarf likes two things of eight and may fear one of four. In their own time (after a meal, or when idle) they go where they like to be or to a friend. Fear of the deep makes them take higher work first; fear of water or animals makes them run; each time they face it counts, and in the end it is gone.
@@ -32,11 +35,13 @@ A small fortress-building management sim for [Precursor](https://precursor.dev),
 
 | Screen | Keys |
 |---|---|
-| Map | Arrows move the cursor; `,` and `.` (or F2 and F3) one level up or down; `m` or Enter mark/unmark dig; `r` mark a block; `g` stairs down; `b` build; `d` dwarves; `c` go to the next dwarf; `l` chronicle; `t` the story that is waiting; `s` smelt; `w` brew; Space pause; `f` speed; `n` twice to start over; `?` or F1 help; Backspace or F4 leave |
+| Map | Arrows move the cursor; `,` and `.` (or F2 and F3) one level up or down; `m` or Enter mark/unmark dig; `r` mark a block; `g` stairs down; `b` build; `d` dwarves; `c` go to the next dwarf; `l` chronicle; `t` the story that is waiting; `o` orders; `i` stores; `s` smelt once more; `w` brew once more; Space pause; `f` speed; `n` twice to start over; `?` or F1 help; Backspace or F4 leave |
 | Block | Arrows to the other corner, Enter or `r` mark all of it (or call it off if all is marked), Backspace never mind |
-| Dwarves | Up/Down pick, `1` to `4` give a job, Enter detail, `c` show on the map, Backspace or F4 back |
-| Dwarf detail | Up/Down next dwarf; `1` idle, `2` mining, `3` farming, `4` woodcutting; Backspace or F4 back |
+| Dwarves | Up/Down pick, `1` to `7` give a job, Enter detail, `c` show on the map, Backspace or F4 back |
+| Dwarf detail | Up/Down next dwarf; `1` idle, `2` mining, `3` farming, `4` woodcutting, `5` making, `6` carrying, `7` anything; Backspace or F4 back |
 | Build | Up/Down pick, Enter build at the cursor or take down what is there, Backspace or F4 back |
+| Orders | Up/Down pick, Left/Right move a kind of work up or down, or keep less or more; `i` stores; Backspace or F4 back |
+| Stores | Up/Down pick, Enter ask for one more, `o` orders, Backspace or F4 back |
 | Story | Up/Down pick, Enter choose, `1` or `2` choose at once, Backspace or F4 later |
 | Chronicle, daily news | Up/Down scroll, `l` switches between the two, Backspace or F4 back |
 | Help | Right what the pictures are, Left keys, Enter or Backspace to the map |
@@ -50,9 +55,9 @@ PDDB dictionary `fortress`, key `fortress`: one versioned JSON blob (12 to 40 KB
 
 ## Limitations
 
-- Dwarves don't haul or fight; jobs are Idle, Mining, Farming and Woodcutting. Water is a flood that spreads and dries, not a simulation of water.
+- Nobody fights. Building is done the moment you ask for it, from what is in the stores. Water is a flood that spreads and dries, not a simulation of water.
 - It has run in an emulator that runs the real Xous, never on a device. `capture.py` for Renode is written but has not been run.
-- Level changes are drawn at most six times a second, so that holding the key never makes the screen flicker.
+- The map goes to another level or half a window on at most four times a second, so that holding the key never makes the screen flicker.
 
 ## Building
 
@@ -72,6 +77,7 @@ core/src/world.rs     the hill, dwarves, economy, calendar, orders, save format
 core/src/deep.rs      what is under the hill, made from one number
 core/src/life.rs      animals and water
 core/src/path.rs      finding a way
+core/src/work.rs      goods, carrying, workshops, what comes first
 core/src/mind.rs      likes, fears, bonds, memories, free time, graves
 core/src/tale.rs      the twelve stories, their pictures and what comes of them
 core/src/canvas.rs    a one-bit picture in memory
@@ -80,6 +86,7 @@ core/src/draw.rs      the map, the gauge and the cursor
 core/tests/           random games, old saves, rules
 core/examples/        pictures of the map, memory use, a fortress that plays itself
 src/main.rs, app.rs   GAM registration, key mapping, screens, saving
+src/app/plan.rs       the pages about work and stores
 ```
 
 ## Author

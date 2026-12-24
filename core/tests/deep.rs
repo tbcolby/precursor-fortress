@@ -165,7 +165,10 @@ fn stairs_lead_all_the_way_down_and_people_come_back() {
             w.resources.food = 500;
             w.step();
         }
-        assert!(w.dwarves.iter().all(|d| d.z == 0), "seed {seed}: farmers belong upstairs");
+        // Except for whoever goes down there because they like it.
+        for (i, d) in w.dwarves.iter().enumerate() {
+            assert!(d.z == 0 || matches!(d.errand, Errand::Free { .. }), "seed {seed}: farmers belong upstairs, but {} is {}", d.name(), w.doing(i));
+        }
         check(&w);
     }
 }
