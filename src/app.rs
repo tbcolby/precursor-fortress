@@ -12,7 +12,7 @@ use fortress_core::art;
 use fortress_core::canvas::{Canvas, Rect, Sprite};
 use fortress_core::deep::stone;
 use fortress_core::draw::{self, View};
-use fortress_core::{build_cost, cell, Designation, Job, Season, Tile, World, GOALS, LEVELS, MAP_H, MAP_W, MAX_DWARVES};
+use fortress_core::{build_cost, cell, say, Designation, Job, Season, Tile, World, GOALS, LEVELS, MAP_H, MAP_W, MAX_DWARVES};
 use fortress_core::work::{Good, RECIPES};
 use gam::menu::{PixelColor, Point};
 use gam::GlyphStyle;
@@ -716,8 +716,7 @@ impl App {
             self.dirty = true;
             self.status = match self.world.order_block(corner, (self.cx, self.cy), self.cz) {
                 (0, _) => "There is nothing to dig in there.".into(),
-                (1, true) => self.ordered("One cell marked for digging.".into()),
-                (n, true) => self.ordered(format!("{n} cells marked for digging.")),
+                (n, true) => self.ordered(say::cells_marked(n)),
                 (_, false) => "Orders called off.".into(),
             };
             return;
@@ -916,8 +915,7 @@ impl App {
         let years = w.year - 1;
         let lasted = match years {
             0 => format!("It fell in the {} of its first year.", w.season.name().to_lowercase()),
-            1 => "It stood for a year.".to_string(),
-            n => format!("It stood for {n} years."),
+            n => format!("It stood for {}.", say::for_years(n as u32)),
         };
         let ground = top + 92;
         self.draw_hill(ground, 4);
@@ -945,11 +943,7 @@ impl App {
             if i == 0 {
                 y = s.para(y, bottom, GlyphStyle::Bold, "Legends");
             }
-            let years = match l.years {
-                0 => "under a year".to_string(),
-                1 => "1 year".to_string(),
-                n => format!("{n} years"),
-            };
+            let years = say::stood(l.years);
             y = s.para(y, bottom, GlyphStyle::Regular, &format!("{}: {years}, score {}", l.name, l.score));
         }
         y
@@ -1004,7 +998,7 @@ impl App {
         }
         if self.short {
             let r = &self.world.resources;
-            let have = format!("There is not enough for that. You have {} stone, {} food and {} drinks.", r.stone, r.food, r.drinks);
+            let have = say::too_little(r.stone, r.food, r.drinks);
             s.para(y + 6, bottom, GlyphStyle::Regular, &have);
         }
     }
@@ -1043,6 +1037,7 @@ impl App {
             let color = if dark { PixelColor::Dark } else { PixelColor::Light };
             s.fill(Point::new(x0 as isize, y + y0 as isize), Point::new(x1 as isize, y + y1 as isize), color)
         };
+        // Painting only the difference when the window moves was tried, and takes longer.
         if !still {
             s.clear();
         }
@@ -1092,12 +1087,7 @@ impl App {
         // In autumn and winter nothing matters more than whether it will do.
         line(&match (w.forecast(), w.goal()) {
             (Some(f), _) => {
-                let when = match (w.season, f.days) {
-                    (Season::Autumn, 1) => "Snow tomorrow".into(),
-                    (Season::Autumn, n) => format!("Snow in {n} days"),
-                    (_, 1) => "Last day of winter".to_string(),
-                    (_, n) => format!("{n} more days of winter"),
-                };
+                let when = say::snow(f.days, w.season == Season::Winter);
                 format!("{when}: food {} of {}, wood {} of {}", f.food.0, f.food.1, f.wood.0, f.wood.1)
             }
             (None, None) => format!("Score {} · every goal met", w.fortress_score()),
@@ -1148,7 +1138,7 @@ impl App {
             return format!("{} the trader · X talk", w.trader_name());
         }
         if t_is_hearth(w, i) {
-            return if w.fire_burns() { "Hearth: burning, a log a day" } else { "Hearth: lit from the first snow, if there is wood" }.into();
+            return say::hearth(w.fire_burns(), w.logs());
         }
         if let Some(h) = w.heap_at(i) {
             let more = w.heaps.iter().filter(|o| o.at == h.at).count() > 1;

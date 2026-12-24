@@ -12,7 +12,7 @@ use crate::path::step;
 use crate::winter::{Harm, GATE};
 use crate::work::Good;
 use crate::world::{name_of, spend, CELLS, LEVEL, MAX_DWARVES, SKILL_MAX, STAT_MAX};
-use crate::{Activity, Errand, Job, Tile, World};
+use crate::{say, Activity, Errand, Job, Tile, World};
 use serde::{Deserialize, Serialize};
 
 /// Who comes. The numbers are in the memories, so new ones go to the end.
@@ -153,7 +153,7 @@ pub const ENOUGH: u8 = 20;
 const PATIENCE: u16 = 500;
 const GONE: u16 = 800;
 
-fn count(n: u32) -> String {
+pub(crate) fn count(n: u32) -> String {
     match n {
         1 => "one".into(),
         2 => "two".into(),
@@ -312,7 +312,7 @@ impl World {
             self.foes.push(World::foe(Kin::Slagback, at, health - 40 * (k > 0) as u8, Aim::In));
         }
         self.fray = Some(Fray { from: z, hunts: self.year >= FROM_YEAR, ..Fray::new(Kin::Slagback, n) });
-        self.add_message(&if n > 1 { format!("{} slagbacks are coming up from level {z}. They smell metal.", capital(&count(n as u32))) } else { format!("A slagback is coming up from level {z}. It smells metal.") });
+        self.add_message(&say::slagbacks_climb(n as usize, z as usize));
         true
     }
 
@@ -356,7 +356,7 @@ impl World {
         self.band.fed = Some((n as u16, self.year));
         self.warmer(if choice == 0 { 30 } else { 10 });
         self.foes.iter_mut().for_each(|f| f.aim = Aim::Out);
-        let with = if others == 1 { "somebody else".to_string() } else { format!("{} others", count(others as u32)) };
+        let with = say::with_them(others);
         let mut line = match self.band.visits {
             0 | 1 => format!("{who} came to the gate with {with}, all of them hungry. They were given {n} food."),
             v => format!("The gleaners came for the {} time. {who} was given {n} food.", nth(v)),
@@ -955,8 +955,7 @@ impl World {
         if f.caught > 0 {
             line.push_str(&match f.caught {
                 _ if !many => format!(" A trap closed on {them}."),
-                1 => " A trap caught one.".to_string(),
-                n => format!(" Traps closed {} times.", count(n as u32)),
+                n => say::traps_closed(n),
             });
         }
         if !f.told {
@@ -1044,8 +1043,7 @@ impl Fray {
     fn beginning(&self) -> String {
         match self.kin {
             Kin::Gleaner => format!("{} of the gleaners came in for food.", capital(&count(self.came as u32))),
-            Kin::Slagback if self.came > 1 => format!("{} slagbacks came up from level {}, after metal.", capital(&count(self.came as u32)), self.from),
-            Kin::Slagback => format!("A slagback came up from level {}, after metal.", self.from),
+            Kin::Slagback => say::slagbacks_came(self.came, self.from),
         }
     }
 

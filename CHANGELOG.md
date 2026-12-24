@@ -1,5 +1,10 @@
 # Changes
 
+## 0.10.1: One of each
+
+- Texts that count something are right for one of it: the slagback warning said "In 1 days they are here", and the missing food, the news about crops and young trees, the snow, the stores and the first lesson had the same mistake.
+- The hearth says that it burns two logs a day in a hard winter.
+
 ## 0.10.0: Something at stake
 
 - **The first minutes teach themselves.** Your first fortress opens on the map, with the cursor on rock that can be dug and a box that names the next key. Six keys later somebody has started to dig, you know one of your people by name, and there is a new bed. Time waits for your first key.
@@ -10,7 +15,7 @@
 - Enter on somebody opens their page.
 - The very first order to dig is carried out at once.
 - Put right: a giant mushroom could grow on a slagback or on things that lay in a cave.
-- Measured in the emulator with a fortress in its tenth year: at most 235 KB of memory in use and 256 KB handed out; moving the cursor under 0.03 s, scrolling, a new level or another page 0.06 to 0.17 s.
+- Measured in the emulator with a fortress in its tenth year: at most 235 KB of memory in use and 256 KB handed out; moving the cursor under 0.03 s, scrolling, a new level or another page 0.05 to 0.17 s.
 
 ## 0.9.0: History
 

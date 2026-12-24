@@ -15,6 +15,7 @@ use crate::life::{Creature, Kind, Wet, MAX_WET};
 use crate::mind::{self, Bond, Fear, Grave, Mind, Want, What};
 use crate::pack::{Packer, Unpacker};
 use crate::path::{step, Finder, Vain};
+use crate::say;
 use crate::tale::{self, Pending, TALES};
 use crate::tile::Tile;
 use crate::trouble::{Band, Foe, Fray};
@@ -358,19 +359,7 @@ impl Dwarf {
 
     /// What there is to tell about them, for the page about them and for their grave.
     pub fn story(&self) -> String {
-        let mut parts = Vec::new();
-        if self.dug > 0 {
-            parts.push(format!("dug {} tile{}", self.dug, if self.dug == 1 { "" } else { "s" }));
-        }
-        if self.felled > 0 {
-            parts.push(format!("felled {} tree{}", self.felled, if self.felled == 1 { "" } else { "s" }));
-        }
-        if self.made > 0 {
-parts.push(match self.made {
-                1 => "made something at a workshop".into(),
-                n => format!("made things at a workshop {n} times"),
-            });
-        }
+        let mut parts = say::deeds(self.dug as u32, self.felled as u32, self.made as u32);
         if self.deepest > 0 {
             parts.push(format!("been down to level {}", self.deepest));
         }
@@ -1528,7 +1517,7 @@ impl World {
                     }
                 }
                 if planted > 0 {
-                    self.add_message(&format!("{planted} crops planted."));
+                    self.add_message(&say::crops(planted));
                 }
                 self.grow_trees();
                 self.grow_fungus();
@@ -1557,7 +1546,7 @@ impl World {
             }
         }
         if grown > 0 {
-            self.add_message(&format!("{grown} young trees on the surface."));
+            self.add_message(&say::young_trees(grown));
         }
     }
 

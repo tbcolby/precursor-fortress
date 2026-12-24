@@ -2,7 +2,7 @@
 
 use fortress_core::canvas::Canvas;
 use fortress_core::menace::Warning;
-use fortress_core::{cell, scene, Errand, Tile, LEVEL, MAP_H, MAP_W};
+use fortress_core::{cell, say, scene, Errand, Tile, LEVEL, MAP_H, MAP_W};
 use gam::menu::Point;
 use gam::GlyphStyle;
 
@@ -100,7 +100,7 @@ impl App {
             },
             MEET if here.is_empty() => ("Press C, then ⏎", "People don't stand still. C finds them again.".to_string()),
             MEET => ("Press ⏎ to meet them", format!("This is {here}. Find out who that is.")),
-            BED => (if bed { "Press B, then ⏎" } else { "Go to white floor, press B, then ⏎" }, format!("{} beds for {} people. Build another one here.", w.bed_count(), w.dwarves.len())),
+            BED => (if bed { "Press B, then ⏎" } else { "Go to white floor, press B, then ⏎" }, say::beds_for(w.bed_count(), w.dwarves.len())),
             _ => ("That is all you need", "The line at the top says what to do next. Press ? for all the keys.".to_string()),
         };
         s.frame(Point::new(2, y), Point::new(s.size().x - 3, y + BOX - 5), 2);

@@ -4,7 +4,7 @@
 use crate::mind::{Memory, What};
 use crate::trouble::{Kin, ENOUGH};
 use crate::winter::Forecast;
-use crate::{MAX_DWARVES, Job, Season, Tile, World};
+use crate::{say, MAX_DWARVES, Job, Season, Tile, World};
 use crate::lore::{Piece, NOBODY};
 use serde::{Deserialize, Serialize};
 
@@ -62,10 +62,8 @@ impl World {
     pub fn menace_line(&self) -> Option<String> {
         let m = self.menace?;
         let r = self.ready_for();
-        let s = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
         let who = if m.kin == Kin::Gleaner { "gleaner" } else { "slagback" };
-        let when = if m.days <= 1 { "tomorrow".to_string() } else { format!("in {} days", m.days) };
-        Some(format!("{} {when}: {}, {}, {}", s(m.n as usize, who), s(r.guards, "guard"), s(r.spears, "spear"), s(r.traps, "trap")))
+        Some(say::menace(who, m.n, m.days, r.guards, r.spears, r.traps))
     }
 
     /// Guards that would do.
@@ -82,14 +80,12 @@ impl World {
         let days = if kin == Kin::Gleaner { FETCHES } else { SHAKES };
         self.menace = Some(Menace { kin, n, days, looked: 0 });
         let line = match kin {
-            Kin::Slagback => format!("The ground began to shake. {}", self.coming(n)),
+            Kin::Slagback => format!("The ground began to shake. {}", say::slagbacks_coming(n)),
             Kin::Gleaner => format!("{} went to fetch the others.", self.chief()),
         };
-        self.add_message(&format!("{line} In {days} days they are here."));
+        self.add_message(&say::announced(&line, days));
         self.write_small(line);
     }
-
-    fn coming(&self, n: u8) -> String { if n == 1 { "A slagback is on its way up.".into() } else { format!("{} slagbacks are on their way up.", crate::lore::capital(&crate::lore::words(n as u32))) } }
 
     /// Every morning while somebody is on the way. False if nobody is.
     pub(crate) fn they_draw_near(&mut self) -> bool {
@@ -145,11 +141,11 @@ impl World {
         let (title, text) = match m.kin {
             Kin::Slagback => {
                 helps.push("Or a wall across every way out of the caves. Then they find no way up.".into());
-                ("The ground shakes", format!("{} In {} days they are here. They come for metal and ore. When that is gone, or there is none, they go for people.", self.coming(m.n), m.days))
+                ("The ground shakes", say::slagbacks_warning(m.n, m.days))
             }
             Kin::Gleaner => {
                 helps.push("Whoever gives them something next time gets another chance.".into());
-                ("They will be back", format!("{} is tired of asking. In {} days {} gleaners come, and they will take what food they can carry.", self.chief(), m.days, crate::lore::words(m.n as u32)))
+                ("They will be back", say::gleaners_warning(self.chief(), m.n, m.days))
             }
         };
         Some(Warning { title, text, helps, picture })
@@ -159,7 +155,7 @@ impl World {
         let Forecast { food, wood, .. } = self.forecast().filter(|_| self.hard_winter && self.season == Season::Autumn)?;
         let by = self.dwarves.first().map_or(NOBODY, |d| d.name);
         let of = Memory { what: What::Froze, who: 0, n: 0, year: self.year, season: self.season, fresh: 0 };
-        let short = |(have, need): (u32, u32)| if have < need { format!("{} are missing", need - have) } else { "enough".into() };
+        let short = |(have, need): (u32, u32)| say::missing(have, need);
         let helps = vec![
             format!("Food: {} of {}, {}{}", food.0, food.1, short(food), if food.0 < food.1 { ". Press D and send more people to the farm with 3." } else { "." }),
             format!("Wood: {} of {}, {}{}", wood.0, wood.1, short(wood), if wood.0 < wood.1 { ". Press D and send somebody for wood with 4." } else { "." }),

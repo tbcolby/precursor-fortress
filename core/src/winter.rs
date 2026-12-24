@@ -5,7 +5,7 @@ use crate::life::apart;
 use crate::mind::{Want, What};
 use crate::work::Good;
 use crate::world::{gain, name_of, spend, CELLS, DAYS_PER_SEASON, LEVEL, RES_CAP, STAT_MAX};
-use crate::{Activity, Errand, Season, Tile, World};
+use crate::{say, Activity, Errand, Season, Tile, World};
 use serde::{Deserialize, Serialize};
 
 /// From here on it is always the same, summer and winter.
@@ -242,9 +242,9 @@ impl World {
             }
         }
         let line = if missing.is_empty() {
-            format!("The snow comes in {} days. There is enough food and wood.", f.days)
+            say::before_the_snow(f.days, None)
         } else {
-            format!("The snow comes in {} days. We need {} more.", f.days, list(&missing))
+            say::before_the_snow(f.days, Some(&list(&missing)))
         };
         self.add_message(&line);
         if self.how_many(Tile::Hearth) == 0 {
@@ -368,7 +368,7 @@ impl World {
         self.add_message(&line);
         if first {
             let days = DAYS_PER_SEASON + 1 - self.day;
-            self.write_down(format!("{days} days before the snow {line}"));
+            self.write_down(say::deal_before_the_snow(days as u32, &line));
         }
         self.look_again();
         Ok(line)

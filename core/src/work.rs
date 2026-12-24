@@ -45,9 +45,14 @@ impl Good {
 
     /// `1 trinket`, `3 ore`, `1 bright stone`
     pub fn amount(self, n: u32) -> String {
+        format!("{n} {}", self.name_for(n))
+    }
+
+    /// `trinket` for one, `trinkets` for any other number.
+    pub fn name_for(self, n: u32) -> &'static str {
         let name = self.name();
         let one = n == 1 && matches!(self, Good::Gems | Good::Picks | Good::Trinkets | Good::Drinks | Good::Coats | Good::Spears);
-        format!("{n} {}", if one { name.trim_end_matches('s') } else { name })
+        if one { name.trim_end_matches('s') } else { name }
     }
 
     pub fn name(self) -> &'static str {

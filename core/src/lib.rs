@@ -11,6 +11,7 @@ pub mod menace;
 pub mod mind;
 pub mod pack;
 pub mod path;
+pub mod say;
 pub mod scene;
 pub mod tale;
 pub mod tile;

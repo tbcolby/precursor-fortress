@@ -86,7 +86,7 @@ impl App {
         let bottom = s.footer("← give · → take · ⏎ shake hands · N next year");
         let right = s.size().x - 6;
         self.sprite(&art::TRADER, 10, top + 6, 3);
-        let days = if t.days == 1 { "Leaves tomorrow.".to_string() } else { format!("Leaves in {} days.", t.days) };
+        let days = if t.days == 1 { "Leaves tomorrow.".to_string() } else { format!("Leaves in {}.", say::days(t.days as u32)) };
         let hello = format!("{days} Time stands still while you talk. What you give counts for four fifths: the road is long.");
         s.text_in(Point::new(70, top + 4), Point::new(right, top + 66), GlyphStyle::Regular, &hello);
         let h = s.line_height(GlyphStyle::Regular) + 4;

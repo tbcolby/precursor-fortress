@@ -2,7 +2,7 @@
 
 use fortress_core::canvas::Canvas;
 use fortress_core::history::{self, Book, Year};
-use fortress_core::scene;
+use fortress_core::{say, scene};
 use fortress_core::world::{Chapter, Legend};
 use gam::menu::{PixelColor, Point};
 use gam::GlyphStyle;
@@ -15,15 +15,6 @@ use super::{App, Page, LEGENDS_KEY, MAX_LEGENDS};
 const BIG: isize = 2;
 
 fn key_of(book: u32) -> String { format!("book{book}") }
-
-/// `8 years`
-fn stood(years: u32) -> String {
-    match years {
-        0 => "under a year".to_string(),
-        1 => "1 year".to_string(),
-        n => format!("{n} years"),
-    }
-}
 
 impl App {
     /// The fortress is over, one way or another: its book goes on the shelf.
@@ -129,7 +120,7 @@ impl App {
             return;
         }
         let bottom = s.footer("↑↓ pick · ⏎ read · L this one's book · Backspace back");
-        let line = |l: &Legend| format!("{}: {}, score {}", l.name, stood(l.years), l.score);
+        let line = |l: &Legend| format!("{}: {}, score {}", l.name, say::stood(l.years), l.score);
         let items: Vec<String> = all.iter().rev().map(line).collect();
         s.list(top, bottom - 40, &items, &self.shelf);
         if !self.said.is_empty() {
@@ -194,7 +185,7 @@ impl App {
             y += 34;
             let last = years.last().map_or(1, |y| y.year);
             let told = match (&self.old_book, last) {
-                (Some(_), n) => format!("Seven dwarves came to a hill. Their fortress stood for {}.", stood(n as u32 - 1)),
+                (Some(_), n) => format!("Seven dwarves came to a hill. Their fortress stood for {}.", say::stood(n as u32 - 1)),
                 (None, 1) => "Seven dwarves came to a hill. This is their first year.".to_string(),
                 (None, n) => format!("Seven dwarves came to a hill. This is their year {n}."),
             };

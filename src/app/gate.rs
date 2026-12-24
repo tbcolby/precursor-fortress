@@ -64,7 +64,7 @@ impl App {
             return;
         }
         let Some((who, others, want)) = w.at_the_gate() else { return };
-        let with = if others == 1 { "one other".to_string() } else { format!("{others} others") };
+        let with = say::with_others(others);
         let past = match (w.band.visits, w.band.temper) {
             (0 | 1, _) => "Nobody here has seen them before.",
             (_, 30..) => "They remember what they were given here.",

@@ -106,6 +106,7 @@ core/src/life.rs      animals and water
 core/src/path.rs      finding a way
 core/src/trouble.rs   gleaners, slagbacks, doors, traps, guards
 core/src/menace.rs    what threatens from year 3 on, and the warnings
+core/src/say.rs       every text that counts something, for one and for many
 core/src/winter.rs    cold, fire, the trader, evenings
 core/src/work.rs      goods, carrying, workshops, what comes first
 core/src/mind.rs      likes, fears, bonds, memories, free time, graves

@@ -5,7 +5,7 @@ use crate::lore::{can_be_carved, Piece, Thing, MAX_THINGS, NOBODY};
 use crate::mind::{Grave, Memory, What};
 use crate::pack::{Packer, Unpacker};
 use crate::world::{Chapter, MAX_CHAPTERS};
-use crate::{cell, xyz, Season, Tile, World, CELLS, LEVEL, MAP_W};
+use crate::{say, cell, xyz, Season, Tile, World, CELLS, LEVEL, MAP_W};
 use serde::{Deserialize, Serialize};
 
 /// Years the book counts. Of a fortress that stands longer only the last ones.
@@ -50,13 +50,7 @@ impl Year {
 
     /// The numbers, in words.
     pub fn text(&self, running: bool) -> String {
-        let mut t = match self.people {
-            0 => "Nobody was left at the end of it.".to_string(),
-            1 if running => "One lives here.".to_string(),
-            n if running => format!("{n} people live here."),
-            1 => "One was left at the end of it.".to_string(),
-            n => format!("{n} people lived here."),
-        };
+        let mut t = say::lived(self.people, running);
         if self.came > 0 {
             t.push_str(&format!(" {} came to stay.", crate::lore::capital(&crate::lore::words(self.came as u32))));
         }
@@ -186,13 +180,7 @@ impl Ruin {
     }
 
     /// `8 years`
-    pub fn stood(&self) -> String {
-        match self.years {
-            0 => "less than a year".into(),
-            1 => "a year".into(),
-            n => format!("{n} years"),
-        }
-    }
+    pub fn stood(&self) -> String { say::for_years(self.years) }
 }
 
 const WIDE: usize = 13;

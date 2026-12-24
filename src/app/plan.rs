@@ -119,7 +119,7 @@ impl App {
                 s.fill(Point::new(8 + x0 as isize, y + 3 + y0 as isize), Point::new(8 + x1 as isize, y + 3 + y1 as isize), PixelColor::Dark)
             });
             s.text_in(Point::new(28, y + 1), Point::new(78, y + h), GlyphStyle::Bold, &w.resources.get(g).to_string());
-            s.text_in(Point::new(80, y + 1), Point::new(190, y + h), GlyphStyle::Regular, g.name());
+            s.text_in(Point::new(80, y + 1), Point::new(190, y + h), GlyphStyle::Regular, g.name_for(w.resources.get(g)));
             let about = w.all_of(g) - w.resources.get(g);
             if about > 0 {
                 s.text_in(Point::new(192, y + 1), Point::new(right, y + h), GlyphStyle::Regular, &format!("{about} still outside"));
