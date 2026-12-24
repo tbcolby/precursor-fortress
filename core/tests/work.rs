@@ -97,7 +97,7 @@ fn without_a_place_for_them_things_lie_where_they_fell() {
 /// A fortress with every workshop and something to work with.
 fn workshops(seed: u32) -> World {
     let mut w = World::new(seed);
-    w.resources = Resources { stone: 50, wood: 60, food: 300, ore: 60, metal: 0, drinks: 0, gems: 5, picks: 0, trinkets: 0 };
+    w.resources = Resources { stone: 50, wood: 60, food: 300, ore: 60, metal: 0, drinks: 0, gems: 5, picks: 0, trinkets: 0, cloth: 0, coats: 0 };
     for (x, t) in [(12, Tile::Furnace), (25, Tile::Bench)] {
         assert!(w.build(x, 9, t).is_ok());
     }

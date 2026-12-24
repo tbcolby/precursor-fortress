@@ -254,7 +254,7 @@ impl World {
     /// Get well slowly: used by whoever was bitten and by the hungry who have eaten.
     pub(crate) fn heal(&mut self, i: usize) {
         let d = &mut self.dwarves[i];
-        if d.hunger < 80 && d.health < STAT_MAX {
+        if d.hunger < 80 && d.chill < 100 && d.health < STAT_MAX {
             d.health += 1;
         }
     }

@@ -37,10 +37,12 @@ pub enum Tile {
     Furnace,
     Still,
     Bench,
+    /// Since 0.6.
+    Hearth,
 }
 
 impl Tile {
-    pub const ALL: [Tile; 25] = [
+    pub const ALL: [Tile; 26] = [
         Tile::Grass,
         Tile::Wall,
         Tile::Floor,
@@ -66,6 +68,7 @@ impl Tile {
         Tile::Furnace,
         Tile::Still,
         Tile::Bench,
+        Tile::Hearth,
     ];
 
     /// One distinct character per tile; also the save encoding.
@@ -96,6 +99,7 @@ impl Tile {
             Tile::Furnace => 'F',
             Tile::Still => 'S',
             Tile::Bench => 'b',
+            Tile::Hearth => 'H',
         }
     }
 
@@ -128,6 +132,7 @@ impl Tile {
             Tile::Furnace => "Furnace",
             Tile::Still => "Still",
             Tile::Bench => "Bench",
+            Tile::Hearth => "Hearth",
         }
     }
 

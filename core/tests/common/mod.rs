@@ -26,7 +26,7 @@ pub fn reach(w: &World, start: usize) -> Vec<bool> {
 
 pub fn check(w: &World) {
     let r = &w.resources;
-    for v in [r.stone, r.wood, r.food, r.ore, r.metal, r.drinks, r.gems, r.picks, r.trinkets] {
+    for v in [r.stone, r.wood, r.food, r.ore, r.metal, r.drinks, r.gems, r.picks, r.trinkets, r.cloth, r.coats] {
         assert!(v <= RES_CAP);
     }
     assert!(w.dwarves.len() <= MAX_DWARVES && w.day >= 1 && w.day <= DAYS_PER_SEASON);
@@ -34,7 +34,7 @@ pub fn check(w: &World) {
         assert!((d.z as usize) < LEVELS, "{} on level {}", d.name(), d.z);
         assert!(w.tile(d.at()).walkable(), "{} stands in {:?} at {:?}", d.name(), w.tile(d.at()), xyz(d.at()));
         assert!(w.is_known(d.at()), "{} is where nobody has been", d.name());
-        assert!([d.happiness, d.hunger, d.energy, d.health].iter().all(|v| *v <= 100) && d.health > 0);
+        assert!([d.happiness, d.hunger, d.energy, d.health, d.chill].iter().all(|v| *v <= 100) && d.health > 0);
         assert!(d.load.is_none_or(|l| l.n > 0 && l.n <= CARRY), "{:?}", d.load);
         assert!([d.skill_mining, d.skill_farming, d.skill_cutting, d.skill_making].iter().all(|v| *v <= 20));
     }
@@ -107,7 +107,7 @@ pub fn meddle(w: &mut World, d: &mut Dice) {
             w.order_stairs(i);
         }
         6 => {
-            let t = [Tile::Bed, Tile::Table, Tile::Chair, Tile::Door, Tile::Wall, Tile::Barrel, Tile::Anvil, Tile::Store, Tile::Furnace, Tile::Still, Tile::Bench][d.below(11)];
+            let t = [Tile::Bed, Tile::Table, Tile::Chair, Tile::Door, Tile::Wall, Tile::Barrel, Tile::Anvil, Tile::Store, Tile::Furnace, Tile::Still, Tile::Bench, Tile::Hearth][d.below(12)];
             w.build_at(i, t).ok();
         }
         7 => {

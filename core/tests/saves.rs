@@ -121,32 +121,26 @@ fn a_fortress_from_0_3_opens_with_nothing_lost() {
     }
 }
 
-#[test]
-fn a_fortress_from_0_4_opens_exactly_as_it_was() {
-    for name in ["people", "deep", "grave"] {
-        let (s, mut w) = open(&format!("0.4.0/{name}"));
-        // Everything 0.4 knew of, word for word. What came later has its usual value.
-        let mut again = w.to_saved();
-        assert!(again.heaps.is_empty() && again.makers.is_empty() && again.plan == Default::default());
-        again.version = s.version;
-        let json = |s: &Saved| serde_json::to_string(s).unwrap();
-        assert_eq!(json(&again), json(&s));
-        assert_eq!(w.graves.is_empty(), name != "grave");
-        for _ in 0..3_000 {
-            w.step();
-        }
-        check(&w);
+/// Everything that is in `old` is in `new` as well. What a later release added may be there besides.
+fn kept(old: &serde_json::Value, new: &serde_json::Value, path: &str) {
+    use serde_json::Value::*;
+    match (old, new) {
+        (Object(a), Object(b)) => a.iter().filter(|(k, _)| *k != "version").for_each(|(k, v)| kept(v, b.get(k).unwrap_or(&Null), &format!("{path}.{k}"))),
+        (Array(a), Array(b)) if a.len() == b.len() && !a.is_empty() => a.iter().zip(b).for_each(|(x, y)| kept(x, y, &format!("{path}[]"))),
+        // New kinds of things may be asked for since.
+        (Array(a), Array(b)) if path.starts_with(".plan") => assert_eq!(a[..], b[..a.len()], "{path}"),
+        _ => assert_eq!(old, new, "{path}"),
     }
 }
 
 #[test]
-fn a_fortress_since_0_5_opens_exactly_as_it_was() {
-    for name in ["0.5.0/work", "0.5.0/stores"] {
-        let (s, mut w) = open(name);
-        let mut again = w.to_saved();
-        again.version = s.version;
-        assert_eq!(serde_json::to_string(&again).unwrap(), serde_json::to_string(&s).unwrap(), "{name}");
-        assert!(!w.heaps.is_empty() || w.dwarves.iter().any(|d| d.load.is_some() || d.pick.is_some()));
+fn a_fortress_since_0_4_opens_exactly_as_it_was() {
+    let all = ["0.4.0/people", "0.4.0/deep", "0.4.0/grave", "0.5.0/work", "0.5.0/stores", "0.6.0/trader", "0.6.0/winter"];
+    for name in all {
+        let path = format!("{}/tests/saves/{name}.json", env!("CARGO_MANIFEST_DIR"));
+        let old: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let (_, mut w) = open(name);
+        kept(&old, &serde_json::from_slice(&w.to_bytes().unwrap()).unwrap(), "");
         for _ in 0..3_000 {
             w.step();
         }

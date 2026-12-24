@@ -3,13 +3,14 @@
 
 use fortress_core::mind::PETS;
 use fortress_core::tale::{Tale, QUIRKS};
+use fortress_core::winter::GATE;
 use fortress_core::world::Legend;
 use fortress_core::art;
 use fortress_core::canvas::{Canvas, Rect, Sprite};
 use fortress_core::deep::stone;
 use fortress_core::draw::{self, View};
-use fortress_core::{build_cost, cell, Designation, Job, Tile, World, GOALS, LEVELS, MAP_H, MAP_W, MAX_DWARVES};
-use fortress_core::work::RECIPES;
+use fortress_core::{build_cost, cell, Designation, Job, Season, Tile, World, GOALS, LEVELS, MAP_H, MAP_W, MAX_DWARVES};
+use fortress_core::work::{Good, RECIPES};
 use gam::menu::{PixelColor, Point};
 use gam::GlyphStyle;
 use precursor_appkit::keys::Key;
@@ -21,6 +22,8 @@ use precursor_appkit::store::Store;
 // By path, so that a build that takes in this file alone finds it too.
 #[path = "app/plan.rs"]
 mod plan;
+#[path = "app/trade.rs"]
+mod trade;
 
 const STATE_KEY: &str = "fortress";
 /// The fortresses that fell or were abandoned.
@@ -29,7 +32,7 @@ const MAX_LEGENDS: usize = 20;
 /// Also save every this many ticks while playing: at most ten minutes are ever lost.
 const AUTOSAVE_TICKS: u32 = 600;
 
-const BUILD_OPTIONS: [Tile; 11] = [
+const BUILD_OPTIONS: [Tile; 12] = [
     Tile::Bed,
     Tile::Table,
     Tile::Chair,
@@ -41,6 +44,7 @@ const BUILD_OPTIONS: [Tile; 11] = [
     Tile::Furnace,
     Tile::Anvil,
     Tile::Bench,
+    Tile::Hearth,
 ];
 
 /// What F steps through: the name, milliseconds between two beats, turns of the world in a beat.
@@ -54,6 +58,15 @@ const MOVE_MS: u64 = 260;
 const STATUS_MS: usize = 5000;
 
 const JOB_KEYS: &str = "1 rest 2 mine 3 farm 4 wood 5 make 6 carry 7 any";
+
+/// The third page of the help.
+const ADVICE: [(&str, &str); 5] = [
+    ("Work", "You say what is to be dug and built. People see to the rest by themselves. With a job of their own (D) they do that first. O says what comes first for everybody else."),
+    ("Things", "What is dug lies there until somebody carries it to a store. Only what is in the stores can be used. Food that lies about goes bad."),
+    ("Winter", "Nothing grows, everybody eats half as much again, and each hearth burns a log a day. From the first day of autumn the map says what you have and what it will take. Without a fire people freeze. From level 3 down it is never cold."),
+    ("The trader", "Comes on the eighth day of every autumn and stays for twelve. Trinkets and picks are worth the most."),
+    ("People", "Spare beds bring newcomers. D and Enter show who somebody is, and what is on their mind."),
+];
 
 /// The build menu's last row.
 const TAKE_DOWN: &str = "Take down what is here";
@@ -79,6 +92,7 @@ enum Page {
     /// What comes first, and what should always be there.
     Orders,
     Stores,
+    Trade,
 }
 
 pub struct App {
@@ -108,6 +122,8 @@ pub struct App {
     /// The row picked on the pages about work, and what came of the last key there.
     row: usize,
     said: String,
+    /// For each kind of thing, how much you take from the trader, or give if it is below 0.
+    swap: [i32; Good::ALL.len()],
     log_scroll: usize,
     paused: bool,
     /// Index into [`SPEEDS`].
@@ -164,6 +180,7 @@ impl App {
             build: ListState::default(),
             row: 0,
             said: String::new(),
+            swap: [0; Good::ALL.len()],
             log_scroll: 0,
             paused: false,
             speed: 0,
@@ -271,7 +288,7 @@ impl App {
 
     pub fn on_tick(&mut self) {
         // Reading the help or an unstarted game costs no time.
-        if self.paused || self.world.is_over() || matches!(self.page, Page::Help | Page::Tale) {
+        if self.paused || self.world.is_over() || matches!(self.page, Page::Help | Page::Tale | Page::Trade) {
             return;
         }
         self.status_ms = self.status_ms.saturating_add(self.interval_ms());
@@ -279,7 +296,13 @@ impl App {
             self.status.clear();
         }
         for _ in 0..SPEEDS[self.speed].2 {
+            let gate = self.world.trader.is_some();
             self.world.step();
+            if !gate && self.world.trader.is_some() && self.page == Page::Map {
+                // Nobody should miss that.
+                self.open_trade();
+                break;
+            }
             if self.world.tale().is_some() && self.page == Page::Map {
                 // Something is happening, and it waits for you.
                 self.choice = 0;
@@ -339,10 +362,11 @@ impl App {
             Page::Tale => self.key_tale(key),
             Page::Orders => self.key_orders(key),
             Page::Stores => self.key_stores(key),
+            Page::Trade => self.key_trade(key),
             Page::Help => {
                 match key {
-                    Key::Right | Key::Down => self.help_page = 1,
-                    Key::Left | Key::Up => self.help_page = 0,
+                    Key::Right | Key::Down => self.help_page = (self.help_page + 1).min(2),
+                    Key::Left | Key::Up => self.help_page = self.help_page.saturating_sub(1),
                     k if k.is_back() || matches!(k, Key::Enter | Key::Char(' ')) => self.page = Page::Map,
                     _ => {}
                 }
@@ -436,6 +460,7 @@ impl App {
                     self.page = Page::Orders;
                 }
                 'i' => self.open_stores(),
+                'x' => self.open_trade(),
                 ' ' => {
                     self.paused = !self.paused;
                     self.status = if self.paused { "Time stands still. Space goes on.".into() } else { "Time goes on.".into() };
@@ -682,6 +707,8 @@ impl App {
     // ---- drawing ----
 
     pub fn draw(&mut self) {
+        // A picture takes as much room as a search, and never at the same time.
+        self.world.tidy();
         let map = self.page == Page::Map && !self.world.is_over();
         // A web page may have wiped the picture itself.
         self.map_up &= map && !cfg!(target_family = "wasm");
@@ -702,6 +729,7 @@ impl App {
                 Page::Help => self.draw_help(),
                 Page::Orders => self.draw_orders(),
                 Page::Stores => self.draw_stores(),
+                Page::Trade => self.draw_trade(),
             }
         }
         self.screen.flush();
@@ -733,9 +761,9 @@ impl App {
             s.line(Point::new(x + 3, ground - h + 8), Point::new(x + 8, ground - h + 8));
         }
         let mut y = ground + 10;
-        y = s.para(y, bottom, GlyphStyle::Regular, &format!("The stores ran out and the last dwarf is gone. {lasted}")) + 4;
+        y = s.para(y, bottom, GlyphStyle::Regular, &format!("The last dwarf is gone. {lasted}")) + 4;
         // The last thing worth telling, other than the end itself.
-        let told = w.chapters().iter().rev().map(|c| c.text.as_str()).find(|t| !t.contains("starved") && !t.contains("stands empty"));
+        let told = w.chapters().iter().rev().map(|c| c.text.as_str()).find(|t| !t.contains("starved") && !t.contains("froze to death") && !t.contains("stands empty"));
         if let Some(t) = told {
             y = s.para(y, bottom, GlyphStyle::Regular, &format!("People still tell of it: {t}")) + 4;
         }
@@ -927,7 +955,20 @@ impl App {
             s.text_in(Point::new(4, y), Point::new(s.size().x - 2, y + lh), GlyphStyle::Small, text);
             y += lh;
         };
-        line(&w.goal().map_or(format!("Score {} · every goal met", w.fortress_score()), |g| format!("Score {} · {}", w.fortress_score(), g.text)));
+        // In autumn and winter nothing matters more than whether it will do.
+        line(&match (w.forecast(), w.goal()) {
+            (Some(f), _) => {
+                let when = match (w.season, f.days) {
+                    (Season::Autumn, 1) => "Snow tomorrow".into(),
+                    (Season::Autumn, n) => format!("Snow in {n} days"),
+                    (_, 1) => "Last day of winter".to_string(),
+                    (_, n) => format!("{n} more days of winter"),
+                };
+                format!("{when}: food {} of {}, wood {} of {}", f.food.0, f.food.1, f.wood.0, f.wood.1)
+            }
+            (None, None) => format!("Score {} · every goal met", w.fortress_score()),
+            (None, Some(g)) => format!("Score {} · {}", w.fortress_score(), g.text),
+        });
         line(if self.status.is_empty() { w.messages().back().map_or("", |m| m.as_str()) } else { &self.status });
     }
 
@@ -950,9 +991,15 @@ impl App {
         if let Some(g) = w.grave_at(i) {
             return format!("Here lies {}. {}", g.name(), g.line);
         }
+        if i == GATE && w.trader.is_some() {
+            return format!("{} the trader · X talk", w.trader_name());
+        }
+        if t_is_hearth(w, i) {
+            return if w.fire_burns() { "Hearth: burning, a log a day" } else { "Hearth: lit from the first snow, if there is wood" }.into();
+        }
         if let Some(h) = w.heap_at(i) {
             let more = w.heaps.iter().filter(|o| o.at == h.at).count() > 1;
-            return format!("{}{} lying here, to be carried to a store", plan::amount(h.good, h.n as u32), if more { " and more" } else { "" });
+            return format!("{}{} lying here, to be carried to a store", h.good.amount(h.n as u32), if more { " and more" } else { "" });
         }
         let t = w.looks_like(i);
         if let Some(r) = RECIPES.iter().position(|r| r.at == t) {
@@ -1027,6 +1074,9 @@ impl App {
         if let Some(maker) = w.pick_from(self.dwarf) {
             skills.push_str(&format!(" Digs with a good pick{maker}."));
         }
+        if let Some(maker) = w.coat_from(self.dwarf) {
+            skills.push_str(&format!(" Wears a coat{maker}."));
+        }
         y = s.para(y, bottom, GlyphStyle::Small, &skills) + 3;
         let m = &d.mind;
         let fear = m.fear.map_or(String::new(), |f| format!(" Afraid of {}.", f.text()));
@@ -1076,7 +1126,8 @@ impl App {
             Some(Tile::Still) => "Food is brewed into drinks here.",
             Some(Tile::Furnace) => "Ore is smelted into metal here. You find ore in the rock.",
             Some(Tile::Anvil) => "Good picks are made here. A miner with one digs faster.",
-            Some(Tile::Bench) => "Trinkets are made here, from metal and bright stone.",
+            Some(Tile::Bench) => "Trinkets and coats are made here.",
+            Some(Tile::Hearth) => "Keeps everybody within eight steps warm in winter. It burns a log a day.",
             _ => "Leaves bare floor. You get nothing back.",
         };
         s.para(y + 2, bottom, GlyphStyle::Regular, about);
@@ -1103,7 +1154,7 @@ impl App {
     fn draw_legend(&self) {
         let s = &self.screen;
         let top = s.header("What is what");
-        let bottom = s.footer("← keys · ⏎ to the map");
+        let bottom = s.footer("← keys · → how to last · ⏎ to the map");
         let mut y = top + 6;
         let half = s.size().x / 2;
         for (k, (name, sprite)) in draw::LEGEND.iter().enumerate() {
@@ -1139,13 +1190,27 @@ impl App {
         });
     }
 
+    /// What everybody should have been told.
+    fn draw_advice(&self) {
+        let s = &self.screen;
+        let top = s.header("How to last");
+        let bottom = s.footer("← what is what · ⏎ to the map");
+        let mut y = top;
+        for (title, text) in ADVICE {
+            y = s.para(y + 2, bottom, GlyphStyle::Bold, title);
+            y = s.para(y, bottom, GlyphStyle::Regular, text) + 3;
+        }
+    }
+
     fn draw_help(&mut self) {
-        if self.help_page == 1 {
-            return self.draw_legend();
+        match self.help_page {
+            0 => {}
+            1 => return self.draw_legend(),
+            _ => return self.draw_advice(),
         }
         let s = &self.screen;
         let top = s.header(&self.world.name());
-        let bottom = s.footer(if self.world.tick == 0 { "⏎ start · → what is what" } else { "⏎ back to the map · → what is what" });
+        let bottom = s.footer(if self.world.tick == 0 { "⏎ start · → more help" } else { "⏎ back to the map · → more help" });
         let mut y = top;
         if !self.status.is_empty() {
             y = s.para(y, bottom, GlyphStyle::Bold, &self.status);
@@ -1167,6 +1232,7 @@ impl App {
             ("O", "orders: what comes first, what to have"),
             ("I", "the stores, and what can be made"),
             ("S and W", "smelt or brew once more"),
+            ("X", "trade, when somebody is at the gate"),
             ("L", "the story so far, and the news"),
             ("T", "answer whoever is waiting"),
             ("Space", "stop time, or let it run"),
@@ -1182,12 +1248,7 @@ impl App {
             s.text_in(Point::new(94, y), Point::new(s.size().x - 4, y + h), GlyphStyle::Regular, what);
             y += h;
         }
-        s.para(
-            y + 6,
-            bottom,
-            GlyphStyle::Regular,
-            "People see for themselves what needs doing; a job of their own comes first. Spare beds bring migrants. Without food they starve. Time runs only while this app is in front.",
-        );
+        s.para(y + 6, bottom, GlyphStyle::Regular, "Time runs only while this app is in front.");
     }
 }
 
@@ -1196,6 +1257,8 @@ fn lower(s: &str) -> String {
     let mut c = s.chars();
     c.next().map_or(String::new(), |f| f.to_lowercase().chain(c).collect())
 }
+
+fn t_is_hearth(w: &World, i: usize) -> bool { w.looks_like(i) == Tile::Hearth }
 
 fn d_name(w: &World, i: usize) -> &'static str { w.dwarves[i].name() }
 

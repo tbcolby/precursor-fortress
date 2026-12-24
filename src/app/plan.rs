@@ -9,15 +9,8 @@ use super::*;
 /// `3 ore make 2 metal`
 pub(super) fn recipe_text(r: usize) -> String {
     let r = &RECIPES[r];
-    let needs: Vec<String> = r.needs.iter().map(|(g, n)| amount(*g, *n)).collect();
-    format!("{} make {}", needs.join(" and "), amount(r.makes.0, r.makes.1 as u32))
-}
-
-/// `1 trinket`, `3 ore`, `1 bright stone`
-pub(super) fn amount(g: Good, n: u32) -> String {
-    let name = g.name();
-    let one = n == 1 && matches!(g, Good::Gems | Good::Picks | Good::Trinkets | Good::Drinks);
-    format!("{n} {}", if one { name.trim_end_matches('s') } else { name })
+    let needs: Vec<String> = r.needs.iter().map(|(g, n)| g.amount(*n)).collect();
+    format!("{} make {}", needs.join(" and "), r.makes.0.amount(r.makes.1 as u32))
 }
 
 impl App {
@@ -67,7 +60,7 @@ impl App {
         match self.world.ask_for(r) {
             Asked::Yes => {
                 self.dirty = true;
-                let makes = amount(recipe.makes.0, recipe.makes.1 as u32);
+                let makes = recipe.makes.0.amount(recipe.makes.1 as u32);
                 if self.world.dwarves.iter().any(|d| matches!(d.job, Job::Crafting | Job::Helping)) {
                     format!("Somebody will make {makes}.")
                 } else {
@@ -106,7 +99,7 @@ impl App {
                 Some(t) => format!("have {all}, {t}"),
                 None => format!("have {all}"),
             };
-            row(LABORS.len() + k, y, &format!("{} {}", w.plan.keep[k], good.name()), 132, &text);
+            row(LABORS.len() + k, y, &format!("{} {}", w.target(*good), good.name()), 132, &text);
             y += h;
         }
     }
@@ -117,7 +110,7 @@ impl App {
         let top = s.header("The stores");
         let bottom = s.footer("↑↓ pick · ⏎ make one · O orders · Backspace");
         let right = s.size().x - 6;
-        let h = s.line_height(GlyphStyle::Regular) + 3;
+        let h = s.line_height(GlyphStyle::Regular) + 1;
         let mut y = top + 4;
         for (g, sign) in Good::ALL.into_iter().zip(&art::STORES) {
             let mut c = Canvas::new(11, 11);

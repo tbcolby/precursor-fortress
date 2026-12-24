@@ -1,7 +1,7 @@
 //! Plays a fortress by itself and prints its chronicle and who the people have become: `years SEED YEARS`.
 //! NEWS=1 prints the daily news as well, SAVE=path keeps the fortress, YEARLY=1 sums up each year, TICKS=n stops there.
 use fortress_core::work::Good;
-use fortress_core::{cell, xyz, Job, Tile, World, LEVEL, LEVELS};
+use fortress_core::{cell, xyz, Job, Season, Tile, World, LEVEL, LEVELS};
 
 /// Bare floor on the hill that is no passage: nothing built there can shut anybody in.
 fn roomy(w: &World, i: usize) -> bool {
@@ -15,6 +15,27 @@ fn build(w: &mut World, t: Tile) -> bool {
     spot.is_some_and(|i| w.build_at(i, t).is_ok())
 }
 
+/// Food first if it is short, then cloth, for whatever can be spared.
+fn trade(w: &mut World) {
+    let Some(t) = w.trader.clone() else { return };
+    let Some(f) = w.forecast() else { return };
+    let missing = f.food.1.saturating_sub(f.food.0);
+    let has = |g: Good| t.stock.iter().find(|s| s.0 == g).map_or(0, |s| s.1 as u32);
+    let r = w.resources;
+    let give = [(Good::Trinkets, r.trinkets), (Good::Gems, r.gems / 2), (Good::Ore, r.ore / 2), (Good::Metal, r.metal.saturating_sub(5)), (Good::Wood, r.wood.saturating_sub(40))];
+    let bare = w.dwarves.iter().filter(|d| d.coat.is_none()).count() as u32;
+    for (food, cloth) in [(missing, bare * 2), (missing, 0), (missing / 2, 0), (0, bare * 2), (0, 4), (10, 0)] {
+        let get = [(Good::Food, food.min(has(Good::Food))), (Good::Cloth, cloth.min(has(Good::Cloth)))];
+        // No more than it takes.
+        for n in 1..=give.len() {
+            if get.iter().any(|g| g.1 > 0) && w.deal(&give[..n], &get).is_ok() {
+                w.wish = Some(if missing > 0 { Good::Food } else { Good::Cloth });
+                return;
+            }
+        }
+    }
+}
+
 /// What a sensible player does now and then.
 fn play(w: &mut World) {
     let t = w.tick as usize;
@@ -23,6 +44,10 @@ fn play(w: &mut World) {
             let job = [Job::Mining, Job::Helping, Job::Farming, Job::Helping, Job::Helping, Job::Mining, Job::Helping, Job::Helping][i % 8];
             w.set_job(i, job);
         }
+        // Before the snow there should be enough for everybody.
+        w.plan.keep[0] = if matches!(w.season, Season::Summer | Season::Autumn) { 100 } else { 60 };
+        w.plan.keep[2] = 60;
+        trade(w);
         for t in [Tile::Furnace, Tile::Bench] {
             if w.how_many(t) == 0 && w.tick > 100 {
                 build(w, t);

@@ -156,9 +156,12 @@ pub enum What {
     Quarrel,
     Chair,
     Made,
+    /// Listened by the fire. `n` is the year it was about.
+    Told,
+    Froze,
 }
 
-const WHATS: [What; 23] = [
+const WHATS: [What; 25] = [
     What::FirstDown,
     What::Bitten,
     What::SawBite,
@@ -182,6 +185,8 @@ const WHATS: [What; 23] = [
     What::Quarrel,
     What::Chair,
     What::Made,
+    What::Told,
+    What::Froze,
 ];
 
 /// In a save it is six small numbers.
@@ -229,6 +234,8 @@ impl What {
             What::BrokeTable => -3,
             What::Flood | What::SawBite | What::Quarrel | What::NewFear | What::Chair => -4,
             What::Frightened => -2,
+            What::Froze => -6,
+            What::Told => 4,
             What::Evening => 2,
             What::FirstDown => 3,
             What::Bedside => 4,
@@ -258,9 +265,10 @@ pub enum Why {
     Table,
     Feast,
     Pick,
+    Coat,
 }
 
-const WHYS: [Why; 14] = [
+const WHYS: [Why; 15] = [
     Why::Before,
     Why::Meals,
     Why::Work,
@@ -275,6 +283,7 @@ const WHYS: [Why; 14] = [
     Why::Table,
     Why::Feast,
     Why::Pick,
+    Why::Coat,
 ];
 
 impl Why {
@@ -294,6 +303,7 @@ impl Why {
             Why::Table => "since a table was broken".into(),
             Why::Feast => "since the feast".into(),
             Why::Pick => "since one of them made a good pick and the other got it".into(),
+            Why::Coat => "since one of them sewed a coat for the other".into(),
         }
     }
 }
@@ -348,6 +358,8 @@ pub enum Want {
     /// To bed, until it hurts less.
     Rest,
     Like(Like),
+    /// To where it is warm. Since 0.6.
+    Fire,
 }
 
 /// Where somebody lies.
@@ -393,6 +405,8 @@ pub enum Cause {
     Grudges,
     Working,
     Alone,
+    Cold,
+    Fire,
     Remembers(Memory),
 }
 
@@ -405,6 +419,8 @@ impl Want {
             (Want::Bedside(n), false) => format!("Hurrying to {}, who is hurt", name_of(n)),
             (Want::Grave(n), true) => format!("At the grave of {}", name_of(n)),
             (Want::Grave(n), false) => format!("Walking to the grave of {}", name_of(n)),
+            (Want::Fire, true) => "Getting warm".into(),
+            (Want::Fire, false) => "Freezing, off to somewhere warm".into(),
             (Want::Rest, true) => "Lying down, hurt".into(),
             (Want::Rest, false) => "Going to bed, hurt".into(),
             (Want::Like(l), true) => match l {
@@ -571,6 +587,8 @@ impl World {
             What::NewFear => format!("how the fear began, on level {n}"),
             What::Quarrel => format!("a quarrel with {who}"),
             What::Chair => format!("losing the chair to {who}"),
+            What::Told => format!("{who} by the fire, telling of year {n}"),
+            What::Froze => "freezing, and no fire near".into(),
             What::Made => "making a trinket of metal and bright stone".into(),
         }
     }
@@ -628,6 +646,11 @@ impl World {
         if d.mind.fear == Some(Fear::Alone) && !self.anybody_near(i, 9) {
             f(-10, Cause::Alone);
         }
+        if d.chill >= 50 {
+            f(-12, Cause::Cold);
+        } else if self.fire_burns() {
+            f(5, Cause::Fire);
+        }
         for m in &d.mind.memories {
             // Fades over a season and a bit.
             let w = m.what.weight() * m.fresh as i32 / 20;
@@ -671,6 +694,8 @@ impl World {
             Cause::Grudges => "There is somebody here who is better avoided.".into(),
             Cause::Working if up => "There is work to do.".into(),
             Cause::Working => "Would like to have something to do.".into(),
+            Cause::Cold => "Is cold to the bone.".into(),
+            Cause::Fire => "There is a fire to come home to.".into(),
             Cause::Alone => "Has been alone for too long.".into(),
             Cause::Remembers(m) => format!("Keeps thinking of {}.", self.memory_text(&m)),
         }
@@ -871,6 +896,11 @@ impl World {
                 }
             }
         }
+        // On a winter day most of them end up by the fire.
+        if self.fire_burns() && self.below(2) == 0 && self.look_for_warmth(i) {
+            self.dwarves[i].errand = Errand::Free { want: Want::Fire, left: 30 };
+            return true;
+        }
         // Friends, and those who may become some.
         let alive = |n: u8| self.dwarves.iter().any(|d| d.name == n);
         let warm = |b: &&Bond| (b.a == me || b.b == me) && b.warmth >= 15;
@@ -1007,7 +1037,26 @@ impl World {
                     }
                 }
             }
+            Want::Fire => {
+                // Whoever came for the company stays a little longer.
+                if self.dwarves[i].chill < 15 && left > 30 {
+                    self.dwarves[i].errand = Errand::None;
+                }
+            }
             Want::Like(like) => {
+                let by = |f: fn(Tile) -> bool| World::around(at).any(|c| f(self.tile(c)));
+                let there = match like {
+                    Like::Company => self.tile(at) == Tile::Chair,
+                    Like::Woods => by(|t| t == Tile::Tree),
+                    Like::Water => by(|t| t == Tile::Water),
+                    Like::Growing => by(|t| matches!(t, Tile::Crop | Tile::Fungus)),
+                    _ => true,
+                };
+                if !there {
+                    // The tree was felled, the chair is gone.
+                    self.dwarves[i].errand = Errand::None;
+                    return;
+                }
                 if left != 1 {
                     return;
                 }

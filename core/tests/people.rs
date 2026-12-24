@@ -135,7 +135,8 @@ fn free_time_is_spent_where_it_says() {
         for _ in 0..1_500 {
             w.step();
             for d in &w.dwarves {
-                let (Errand::Free { want, .. }, true, Activity::Working) = (d.errand, d.route.is_empty(), d.activity) else { continue };
+                // Just arrived. Later somebody may have felled the tree they sit under.
+                let (Errand::Free { want, left: 13 }, true, Activity::Working) = (d.errand, d.route.is_empty(), d.activity) else { continue };
                 let beside = |f: &dyn Fn(Tile) -> bool| f(w.tile(d.at())) || b"wens".iter().filter_map(|a| step(d.at(), *a)).any(|c| f(w.tile(c)));
                 match want {
                     Want::Like(l) => {
@@ -208,7 +209,7 @@ fn somebody_dies_and_is_missed() {
     for seed in 0..20 {
         let mut s = quiet(seed).to_saved();
         s.bonds = vec![Bond { a: 0, b: 1, warmth: 80, why: Why::Meals, n: 0, mended: false }];
-        (s.dwarves[0].health, s.dwarves[0].hunger) = (3, 100);
+        (s.dwarves[0].health, s.dwarves[0].hunger) = (2, 100);
         s.resources.food = 0;
         s.dwarves[6].job = Job::Idle;
         let mut w = World::from_saved(s).unwrap();

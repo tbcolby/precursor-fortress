@@ -269,6 +269,7 @@ fn ground(c: &mut Canvas, w: &World, at: (usize, usize, usize), px: i32, py: i32
         Tile::Furnace => c.put(&art::FURNACE, px, py),
         Tile::Still => c.put(&art::STILL, px, py),
         Tile::Bench => c.put(&art::BENCH, px, py),
+        Tile::Hearth => c.put(if w.fire_burns() { &art::FIRE } else { &art::HEARTH }, px, py),
         Tile::Stairs => c.put(stairs(w, i), px, py),
     }
     if w.is_wet(i) {
@@ -283,7 +284,7 @@ fn ground(c: &mut Canvas, w: &World, at: (usize, usize, usize), px: i32, py: i32
 }
 
 /// The pictures and what they are, for the help: ground first, then what lives there.
-pub const LEGEND: [(&str, &Sprite); 24] = [
+pub const LEGEND: [(&str, &Sprite); 26] = [
     ("Ore", &art::ORE),
     ("Bright stone", &art::GEM),
     ("Stairs down", &art::STAIRS_DOWN),
@@ -307,6 +308,8 @@ pub const LEGEND: [(&str, &Sprite); 24] = [
     ("Furnace", &art::FURNACE),
     ("Still", &art::STILL),
     ("Bench", &art::BENCH),
+    ("Hearth", &art::FIRE),
+    ("Trader", &art::TRADER),
     ("Quarrel", &art::CROSS),
 ];
 
@@ -343,6 +346,9 @@ pub fn map(c: &mut Canvas, w: &World, v: &View) {
     if let Some((px, py)) = w.cat.and_then(|(x, y)| here(cell(x as usize, y as usize, 0))) {
         c.put(&art::CAT, px, py);
     }
+    if let Some((px, py)) = here(crate::winter::GATE).filter(|_| w.trader.is_some()) {
+        c.put(&art::TRADER, px, py);
+    }
     for k in w.creatures.iter().filter(|k| w.is_known(k.at as usize)) {
         if let Some((px, py)) = here(k.at as usize) {
             c.put(art::creature(k.kind), px, py);
@@ -357,6 +363,9 @@ pub fn map(c: &mut Canvas, w: &World, v: &View) {
         c.put(&art::person(d.looks()), px, py);
         if d.load.is_some() {
             c.put(&art::SACK, px, py);
+        }
+        if d.chill >= crate::winter::FREEZING {
+            c.put(&art::SHIVER, px, py);
         }
         if matches!(d.activity, Activity::Eating(_)) {
             c.put(&art::MEAL, px, py);

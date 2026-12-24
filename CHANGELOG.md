@@ -1,5 +1,17 @@
 # Changes
 
+## 0.6.0: Winter
+
+- **Winter is cold now.** People get cold, slowly indoors and fast in the snow, and go to the fire before it hurts. A hearth (`b`, 6 stone) keeps everybody near it warm and burns a log a day; without one people fall ill, and with nothing to eat as well they die. From level 3 down it is never cold.
+- **What you need is on the map.** From the first day of autumn the second line says how much food and wood the winter will take and how much there is. It is counted, not guessed.
+- **Somebody comes before the snow.** A trader with a name, the same one every year, is at the gate from the eighth day of autumn. Press `x` to swap things: arrows to give and take, Enter to shake hands. `n` asks for more of something next autumn, and it will be there.
+- **Coats**: two pieces of cloth make one at a bench. Cloth comes with the trader, and a little from giant mushrooms.
+- **Evenings by the fire.** When three or more sit there, somebody tells of something that happened in this fortress, word for word as the chronicle has it.
+- A meal takes 2 food, 3 in winter. Food that lies about goes bad. Snow makes walking twice as slow. Whoever has nothing to eat holds out longer than before.
+- The food on the orders page grows with the number of people.
+- No more goods out of nowhere: the caravan and the ore that turned up by themselves are gone.
+- The help has a third page: how to last. Two more goals.
+
 ## 0.5.0: Work that runs itself
 
 - **People see for themselves what needs doing.** Whoever has no job of their own takes the first thing the fortress needs: farm, make, carry, cut wood, dig. Press `o` to change what comes first, and how much food, drink, wood, metal, picks and trinkets there should always be.

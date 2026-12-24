@@ -2,6 +2,7 @@
 //! that make things of things, what should always be in the stores, and what people do first.
 
 use crate::path::step;
+use crate::winter::{MEAL, WINTER_MEAL};
 use crate::world::{gain, spend, CELLS, LEVEL, SKILL_MAX};
 use crate::{Activity, Errand, Job, Progress, Resources, Season, Tile, World};
 use serde::{Deserialize, Serialize};
@@ -19,11 +20,32 @@ pub enum Good {
     Gems,
     Picks,
     Trinkets,
+    // Since 0.6.
+    Cloth,
+    Coats,
 }
 
 impl Good {
-    pub const ALL: [Good; 9] =
-        [Good::Stone, Good::Wood, Good::Food, Good::Drinks, Good::Ore, Good::Metal, Good::Gems, Good::Picks, Good::Trinkets];
+    pub const ALL: [Good; 11] = [
+        Good::Stone,
+        Good::Wood,
+        Good::Food,
+        Good::Drinks,
+        Good::Ore,
+        Good::Metal,
+        Good::Gems,
+        Good::Picks,
+        Good::Trinkets,
+        Good::Cloth,
+        Good::Coats,
+    ];
+
+    /// `1 trinket`, `3 ore`, `1 bright stone`
+    pub fn amount(self, n: u32) -> String {
+        let name = self.name();
+        let one = n == 1 && matches!(self, Good::Gems | Good::Picks | Good::Trinkets | Good::Drinks | Good::Coats);
+        format!("{n} {}", if one { name.trim_end_matches('s') } else { name })
+    }
 
     pub fn name(self) -> &'static str {
         match self {
@@ -36,6 +58,8 @@ impl Good {
             Good::Gems => "bright stones",
             Good::Picks => "good picks",
             Good::Trinkets => "trinkets",
+            Good::Cloth => "cloth",
+            Good::Coats => "coats",
         }
     }
 }
@@ -66,6 +90,8 @@ impl Resources {
             Good::Gems => &mut self.gems,
             Good::Picks => &mut self.picks,
             Good::Trinkets => &mut self.trinkets,
+            Good::Cloth => &mut self.cloth,
+            Good::Coats => &mut self.coats,
         }
     }
 }
@@ -113,17 +139,25 @@ pub struct Recipe {
 }
 
 /// Where a recipe stands is its number in the saves, so new ones go to the end.
-pub const RECIPES: [Recipe; 4] = [
+pub const RECIPES: [Recipe; 5] = [
     Recipe { makes: (Good::Metal, 2), needs: &[(Good::Ore, 3)], at: Tile::Furnace, work: 5, doing: "Smelting ore" },
     Recipe { makes: (Good::Drinks, 8), needs: &[(Good::Food, 5)], at: Tile::Still, work: 5, doing: "Brewing" },
     Recipe { makes: (Good::Picks, 1), needs: &[(Good::Metal, 3), (Good::Wood, 1)], at: Tile::Anvil, work: 12, doing: "Forging a pick" },
     Recipe { makes: (Good::Trinkets, 1), needs: &[(Good::Gems, 1), (Good::Metal, 1)], at: Tile::Bench, work: 14, doing: "Making a trinket" },
+    Recipe { makes: (Good::Coats, 1), needs: &[(Good::Cloth, 2)], at: Tile::Bench, work: 10, doing: "Sewing a coat" },
 ];
 
 /// What there should always be in the stores: what, how much more or less with one key, and how
 /// much in a new fortress.
-pub const KEEP: [(Good, u16, u16); 6] =
-    [(Good::Food, 20, 60), (Good::Drinks, 5, 20), (Good::Wood, 10, 30), (Good::Metal, 5, 10), (Good::Picks, 1, 2), (Good::Trinkets, 1, 2)];
+pub const KEEP: [(Good, u16, u16); 7] = [
+    (Good::Food, 20, 60),
+    (Good::Drinks, 5, 20),
+    (Good::Wood, 10, 40),
+    (Good::Metal, 5, 10),
+    (Good::Picks, 1, 2),
+    (Good::Trinkets, 1, 2),
+    (Good::Coats, 1, 2),
+];
 
 /// The kinds of work there are, for whoever has nothing else to do. Numbers in the saves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -339,12 +373,17 @@ impl World {
     /// Food there is to eat, in the stores or, if they are empty, wherever it lies.
     pub fn food_left(&self) -> u32 { self.resources.food + self.lying(Good::Food) }
 
-    pub(crate) fn eat_one(&mut self) {
-        if spend(&mut self.resources.food, 1) {
-            return;
-        }
-        if let Some(k) = self.heaps.iter().position(|h| h.good == Good::Food) {
-            self.heaps[k].n -= 1;
+    /// One meal. More when it is cold.
+    pub(crate) fn eat(&mut self) {
+        let mut n = if self.season == Season::Winter { WINTER_MEAL } else { MEAL };
+        let some = n.min(self.resources.food);
+        spend(&mut self.resources.food, some);
+        n -= some;
+        while n > 0 {
+            let Some(k) = self.heaps.iter().position(|h| h.good == Good::Food) else { return };
+            let some = n.min(self.heaps[k].n as u32);
+            self.heaps[k].n -= some as u16;
+            n -= some;
             if self.heaps[k].n == 0 {
                 self.heaps.remove(k);
             }
@@ -362,6 +401,15 @@ impl World {
 
     /// In the stores: whoever digs takes a good pick along if there is one.
     pub(crate) fn take_tools(&mut self, i: usize) {
+        if self.wants_coat(i) && spend(&mut self.resources.coats, 1) {
+            let maker = if self.tailors.is_empty() { u8::MAX } else { self.tailors.remove(0) };
+            self.dwarves[i].coat = Some(maker);
+            let (me, n) = (self.dwarves[i].name, self.dwarves[i].name());
+            if maker != me && self.dwarves.iter().any(|d| d.name == maker) {
+                self.add_message(&format!("{n} wears a coat that {} sewed.", crate::world::name_of(maker)));
+                self.warm(me, maker, 8, crate::mind::Why::Coat, 0);
+            }
+        }
         let d = &self.dwarves[i];
         if d.pick.is_some() || !matches!(d.job, Job::Mining | Job::Helping) || !spend(&mut self.resources.picks, 1) {
             return;
@@ -413,8 +461,12 @@ impl World {
 
     // ---- what is wanted ----
 
-    /// How much of something there should be. Nothing says so: none.
-    pub fn target(&self, good: Good) -> u32 { KEEP.iter().position(|k| k.0 == good).map_or(0, |k| self.plan.keep[k] as u32) }
+    /// How much of something there should be. Nothing says so: none. Food is meant for the seven who
+    /// came first, and grows with everybody who joins them.
+    pub fn target(&self, good: Good) -> u32 {
+        let keep = KEEP.iter().position(|k| k.0 == good).map_or(0, |k| self.plan.keep[k] as u32);
+        if good == Good::Food { keep * self.dwarves.len().max(7) as u32 / 7 } else { keep }
+    }
 
     fn short_of(&self, good: Good) -> bool { self.all_of(good) < self.target(good) }
 
@@ -462,6 +514,9 @@ impl World {
         }
         if self.dwarves[i].load.is_some() {
             return self.bring(i);
+        }
+        if self.wants_coat(i) && self.go_to_stores(i) {
+            return;
         }
         let own = self.dwarves[i].job.labor();
         let again = self.dwarves[i].rest == 1;
@@ -602,6 +657,10 @@ impl World {
                 self.add_message(&format!("{n} has made a trinket of metal and bright stone."));
                 self.remember(i, crate::mind::What::Made, 0, Good::Trinkets as u8);
             }
+            Good::Coats => {
+                self.tailors.push(self.dwarves[i].name);
+                self.add_message(&format!("{n} has sewn a coat."));
+            }
             _ => {}
         }
     }
@@ -618,7 +677,7 @@ impl World {
                 (Some(h), _) => format!("Fetching {}", h.good.name()),
                 (None, _) => "Looking for something to carry".into(),
             },
-            Errand::Bring => d.load.map_or("Fetching a better pick".into(), |l| format!("Carrying {} to the stores", l.good.name())),
+            Errand::Bring => d.load.map_or("Fetching something from the stores".into(), |l| format!("Carrying {} to the stores", l.good.name())),
             Errand::Make { what, at } => {
                 let r = &RECIPES[what as usize % RECIPES.len()];
                 if there { r.doing.into() } else { format!("Walking to the {}", self.tile(at as usize).name().to_lowercase()) }

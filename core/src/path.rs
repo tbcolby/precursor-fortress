@@ -68,6 +68,9 @@ impl Finder {
     /// Whether the last search was so long that there should be no other in the same turn.
     pub(crate) fn was_long(&self) -> bool { self.looked > 2_500 }
 
+    /// Give back the room, but keep what is known about searches in vain.
+    pub(crate) fn rest(&mut self) { (self.from, self.now, self.next) = Default::default(); }
+
     /// Which cells of a level can be walked, and where it ends. Done when a search first gets there.
     fn chart(&mut self, map: &[Tile], z: usize) {
         let at = z * LEVEL;
