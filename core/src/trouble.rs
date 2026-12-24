@@ -854,12 +854,13 @@ impl World {
     }
 
     /// Somebody died because they would not leave a friend: that comes before the death.
-    pub(crate) fn tell_why_they_stayed(&mut self, name: u8) {
-        let Some(f) = &mut self.fray else { return };
-        let Some(k) = f.stayed.iter().position(|s| s.0 == name) else { return };
+    pub(crate) fn tell_why_they_stayed(&mut self, name: u8) -> Option<u8> {
+        let f = self.fray.as_mut()?;
+        let k = f.stayed.iter().position(|s| s.0 == name)?;
         let friend = f.stayed.remove(k).1;
         f.stayed.retain(|s| s.0 != name);
         self.write_down(format!("{} was badly hurt and would not leave {}, who was still fighting.", name_of(name), name_of(friend)));
+        Some(friend)
     }
 
     fn tell_of_it(&mut self) {
@@ -900,6 +901,7 @@ impl World {
             });
         }
         self.write_down(line);
+        self.fight_is_remembered(&f, alive.first().copied());
         for (a, b) in f.stayed {
             let lives = |n: u8| self.dwarves.iter().any(|d| d.name == n);
             if !lives(a) {

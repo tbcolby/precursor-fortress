@@ -243,6 +243,7 @@ fn ground(c: &mut Canvas, w: &World, at: (usize, usize, usize), px: i32, py: i32
             return;
         }
         Tile::Wall => return wall(c, px, py),
+        Tile::Carving => return c.put(art::carving(w.carving_at(i).map(|p| w.pieces()[p].of.what)), px, py),
         Tile::Water => return water(c, x, y, px, py),
         Tile::Grass => return grass(c, w.season, x % ACROSS * 7 + y * 5, px, py),
         Tile::Tree => {
@@ -288,7 +289,7 @@ fn ground(c: &mut Canvas, w: &World, at: (usize, usize, usize), px: i32, py: i32
 }
 
 /// The pictures and what they are, for the help: ground first, then what lives there.
-pub const LEGEND: [(&str, &Sprite); 30] = [
+pub const LEGEND: [(&str, &Sprite); 32] = [
     ("Ore", &art::ORE),
     ("Bright stone", &art::GEM),
     ("Stairs down", &art::STAIRS_DOWN),
@@ -315,6 +316,8 @@ pub const LEGEND: [(&str, &Sprite); 30] = [
     ("Hearth", &art::FIRE),
     ("Trader", &art::TRADER),
     ("Strong door", &art::GATE),
+    ("Carving", &art::CARVED[0]),
+    ("To be carved", &art::CHISEL),
     ("Trap", &art::TRAP),
     ("Gleaner", &art::GLEANER),
     ("Slagback", &art::SLAGBACK),
@@ -350,6 +353,8 @@ pub fn map(c: &mut Canvas, w: &World, v: &View) {
                 c.put(&art::DIG_STAIRS, px, py);
             } else if w.is_order(i) {
                 c.put(&art::DIG, px, py);
+            } else if w.is_carve_order(i) {
+                c.put(&art::CHISEL, px, py);
             }
         }
     }

@@ -51,7 +51,7 @@ fn the_forecast_is_what_the_winter_takes() {
 #[test]
 fn with_a_fire_nobody_freezes() {
     for seed in 0..games(60) {
-        let mut w = World::new(seed);
+        let mut w = common::numbered(World::new(seed));
         until(&mut w, Season::Winter, 1, |w| w.resources.food = 200);
         until(&mut w, Season::Spring, 1, |w| {
             w.resources.food = 200;
@@ -66,7 +66,7 @@ fn with_a_fire_nobody_freezes() {
 #[test]
 fn without_a_fire_they_suffer_and_with_food_they_live() {
     for seed in 0..games(40) {
-        let mut w = World::new(seed);
+        let mut w = common::numbered(World::new(seed));
         let hearth = (0..LEVEL).find(|&i| w.tile(i) == Tile::Hearth).unwrap();
         assert!(w.dismantle_at(hearth));
         until(&mut w, Season::Winter, 1, |w| w.resources.food = 200);

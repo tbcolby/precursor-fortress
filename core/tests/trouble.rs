@@ -328,7 +328,7 @@ fn whoever_stays_is_told_of_only_if_it_happened() {
             break;
         }
         // Three pairs of friends.
-        let mut s = World::new(seed).to_saved();
+        let mut s = common::numbered(World::new(seed)).to_saved();
         s.bonds = [(0, 1), (2, 3), (4, 5)].map(|(a, b)| Bond { a, b, warmth: 80, why: Why::Meals, n: 0, mended: false }).to_vec();
         let mut w = World::from_saved(s).unwrap();
         w.resources.food = 400;

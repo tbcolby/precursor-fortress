@@ -353,6 +353,8 @@ impl World {
             t.stock.retain(|s| s.1 > 0);
         }
         self.traded = true;
+        self.sold(Good::Spears);
+        self.sold(Good::Picks);
         let name = self.trader_name();
         let line = if give.is_empty() { format!("{name} left {}.", list(&get)) } else { format!("{name} took {} and left {}.", list(&give), list(&get)) };
         self.add_message(&line);
@@ -388,6 +390,10 @@ impl World {
         // Nothing from this very season: everybody knows that.
         let old: Vec<usize> = (0..self.chapters().len()).filter(|&k| (self.chapters()[k].year, self.chapters()[k].season) != (self.year, self.season)).collect();
         if there.len() < 3 || old.is_empty() {
+            return;
+        }
+        if self.sing(&there) {
+            self.quiet_fire = 7;
             return;
         }
         let teller = there[self.below(there.len() as u32) as usize];

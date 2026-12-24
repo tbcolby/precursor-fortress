@@ -53,6 +53,17 @@ pub fn check(w: &World) {
     }
     assert!(w.foes.len() <= 8 && (w.fray.is_none() || w.fray.as_ref().is_some_and(|f| f.turns <= 801)));
     assert!(w.band.asks.is_none() || !w.foes.is_empty());
+    for (k, p) in w.pieces().iter().enumerate() {
+        assert!(p.is_song() || w.tile(p.at as usize) == Tile::Carving, "a carving in {:?}", w.tile(p.at as usize));
+        assert!(!p.is_song() || w.verses(p).len() >= 2);
+        assert!(p.is_song() || w.carving_at(p.at as usize) == Some(k));
+    }
+    assert_eq!(w.carvings(), w.how_many(Tile::Carving));
+    for t in w.things() {
+        let held = |d: &Dwarf| d.name == t.holder && if t.good == work::Good::Spears { d.spear == Some(t.maker) } else { d.pick == Some(t.maker) };
+        assert!(t.gone || t.holder == lore::NOBODY || w.dwarves.iter().any(held), "{t:?}");
+        assert!(!t.deeds.is_empty());
+    }
     if let Some((x, y)) = w.cat {
         assert!(w.get(x as usize, y as usize).walkable(), "the cat is in a wall");
     }
@@ -81,6 +92,20 @@ pub fn check_known(w: &World) {
     }
 }
 
+/// The same fortress, with its people numbered from 0: Odda, Brum, Tilde and so on.
+pub fn numbered(w: World) -> World {
+    let mut s = w.to_saved();
+    let names: Vec<u8> = s.dwarves.iter().map(|d| d.name).collect();
+    let to = |n: u8| names.iter().position(|m| *m == n).unwrap() as u8;
+    for b in &mut s.bonds {
+        let (x, y) = (to(b.a), to(b.b));
+        (b.a, b.b) = (x.min(y), x.max(y));
+    }
+    s.dwarves.iter_mut().for_each(|d| d.name = to(d.name));
+    s.order = 0;
+    World::from_saved(s).unwrap()
+}
+
 pub struct Dice(pub u32);
 
 impl Dice {
@@ -101,7 +126,10 @@ pub fn meddle(w: &mut World, d: &mut Dice) {
         }
         None => cell(d.below(MAP_W), d.below(MAP_H), z),
     };
-    match d.below(14) {
+    match d.below(15) {
+        14 => {
+            w.order_carving(i);
+        }
         0..=2 => {
             w.order_dig(i);
         }

@@ -45,10 +45,12 @@ pub enum Tile {
     Trap,
     /// A trap that has closed.
     Sprung,
+    /// A wall with a picture in it, since 0.8.
+    Carving,
 }
 
 impl Tile {
-    pub const ALL: [Tile; 29] = [
+    pub const ALL: [Tile; 30] = [
         Tile::Grass,
         Tile::Wall,
         Tile::Floor,
@@ -78,6 +80,7 @@ impl Tile {
         Tile::Gate,
         Tile::Trap,
         Tile::Sprung,
+        Tile::Carving,
     ];
 
     /// One distinct character per tile; also the save encoding.
@@ -112,6 +115,7 @@ impl Tile {
             Tile::Gate => 'G',
             Tile::Trap => 'v',
             Tile::Sprung => 'w',
+            Tile::Carving => 'c',
         }
     }
 
@@ -148,6 +152,7 @@ impl Tile {
             Tile::Gate => "Strong door",
             Tile::Trap => "Trap",
             Tile::Sprung => "Sprung trap",
+            Tile::Carving => "Carving",
         }
     }
 

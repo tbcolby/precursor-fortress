@@ -1,6 +1,7 @@
 //! Input, saving and drawing for the fortress sim. All rules live in
 //! `fortress-core`.
 
+use fortress_core::lore::MAX_CARVINGS;
 use fortress_core::mind::PETS;
 use fortress_core::tale::{Tale, QUIRKS};
 use fortress_core::trouble::{Aim, Kin};
@@ -27,6 +28,8 @@ mod plan;
 mod trade;
 #[path = "app/gate.rs"]
 mod gate;
+#[path = "app/gallery.rs"]
+mod gallery;
 
 const STATE_KEY: &str = "fortress";
 /// The fortresses that fell or were abandoned.
@@ -35,7 +38,7 @@ const MAX_LEGENDS: usize = 20;
 /// Also save every this many ticks while playing: at most ten minutes are ever lost.
 const AUTOSAVE_TICKS: u32 = 600;
 
-const BUILD_OPTIONS: [Tile; 14] = [
+const BUILD_OPTIONS: [Tile; 15] = [
     Tile::Bed,
     Tile::Table,
     Tile::Chair,
@@ -50,6 +53,7 @@ const BUILD_OPTIONS: [Tile; 14] = [
     Tile::Hearth,
     Tile::Gate,
     Tile::Trap,
+    Tile::Carving,
 ];
 
 /// What F steps through: the name, milliseconds between two beats, turns of the world in a beat.
@@ -103,6 +107,8 @@ enum Page {
     Stores,
     Trade,
     Gate,
+    /// Carvings, songs and things with a name.
+    Art,
 }
 
 pub struct App {
@@ -413,6 +419,7 @@ impl App {
             Page::Stores => self.key_stores(key),
             Page::Trade => self.key_trade(key),
             Page::Gate => self.key_gate(key),
+            Page::Art => self.key_art(key),
             Page::Help => {
                 match key {
                     Key::Right | Key::Down => self.help_page = (self.help_page + 1).min(2),
@@ -489,6 +496,10 @@ impl App {
                 'c' => self.go_to_dwarf(),
                 'b' => {
                     self.build = ListState::default();
+                    if self.world.looks_like(self.here()) == Tile::Wall {
+                        // Nothing else can go there.
+                        self.build.selected = BUILD_OPTIONS.iter().position(|t| *t == Tile::Carving).unwrap_or(0);
+                    }
                     self.page = Page::Build;
                 }
                 'd' => self.page = Page::Dwarves,
@@ -513,6 +524,7 @@ impl App {
                 }
                 'i' => self.open_stores(),
                 'x' => self.open_trade(),
+                'a' => self.open_art(),
                 ' ' => {
                     self.paused = !self.paused;
                     self.status = if self.paused { "Time stands still. Space goes on.".into() } else { "Time goes on.".into() };
@@ -694,6 +706,19 @@ impl App {
                     };
                     return;
                 };
+                if tile == Tile::Carving {
+                    self.dirty = true;
+                    let was = self.world.is_carve_order(self.here());
+                    self.status = match self.world.order_carving(self.here()) {
+                        true if was => "Order called off.",
+                        true => "Somebody will carve it in their own time.",
+                        false if !matches!(self.world.looks_like(self.here()), Tile::Wall | Tile::Rock) => "Needs a wall, or rock beside a floor.",
+                        false if self.world.carvings() >= MAX_CARVINGS => "There are enough carvings. Take one down first.",
+                        false => "Nobody can stand beside it.",
+                    }
+                    .into();
+                    return;
+                }
                 match self.world.build_at(self.here(), tile) {
                     Ok(()) => {
                         self.dirty = true;
@@ -788,6 +813,7 @@ impl App {
                 Page::Stores => self.draw_stores(),
                 Page::Trade => self.draw_trade(),
                 Page::Gate => self.draw_gate(),
+                Page::Art => self.draw_art(),
             }
         }
         self.screen.flush();
@@ -1083,6 +1109,12 @@ impl App {
             let more = w.heaps.iter().filter(|o| o.at == h.at).count() > 1;
             return format!("{}{} lying here, to be carried to a store", h.good.amount(h.n as u32), if more { " and more" } else { "" });
         }
+        if let Some(p) = w.carving_at(i).map(|p| &w.pieces()[p]) {
+            return format!("{} carved {} · A look", w.piece_by(p), w.piece_text(p));
+        }
+        if w.is_carve_order(i) {
+            return "Somebody will carve something here · B call it off".into();
+        }
         let t = w.looks_like(i);
         if let Some(r) = RECIPES.iter().position(|r| r.at == t) {
             return format!("{}: {} · I stores", t.name(), plan::recipe_text(r));
@@ -1091,6 +1123,7 @@ impl App {
         let what = match t {
             _ if w.is_order(i) => "M call it off",
             Tile::Rock | Tile::Ore | Tile::Gem => "M dig · R block · G stairs",
+            Tile::Wall => "B carving or take down",
             Tile::Floor | Tile::Cave => "B build · G stairs down",
             Tile::Stairs => ", up · . down · G deeper",
             _ => "B build · D dwarves",
@@ -1155,14 +1188,15 @@ impl App {
             "Skill of 20: mining {}, farming {}, wood {}, making {}, fighting {}.",
             d.skill_mining, d.skill_farming, d.skill_cutting, d.skill_making, d.skill_fighting
         );
+        let named = |g: Good| w.named_thing(d.name, g).map(|t| t.name());
         if let Some(maker) = w.pick_from(self.dwarf) {
-            skills.push_str(&format!(" Digs with a good pick{maker}."));
+            skills.push_str(&named(Good::Picks).map_or(format!(" Digs with a good pick{maker}."), |n| format!(" Digs with {n}, a pick{maker}.")));
         }
         if let Some(maker) = w.coat_from(self.dwarf) {
             skills.push_str(&format!(" Wears a coat{maker}."));
         }
         if let Some(maker) = w.spear_from(self.dwarf) {
-            skills.push_str(&format!(" Has a spear{maker}."));
+            skills.push_str(&named(Good::Spears).map_or(format!(" Has a spear{maker}."), |n| format!(" Has {n}, a spear{maker}.")));
         }
         y = s.para(y, bottom, GlyphStyle::Small, &skills) + 3;
         let m = &d.mind;
@@ -1193,9 +1227,9 @@ impl App {
         let items: Vec<String> = BUILD_OPTIONS
             .iter()
             .map(|t| match build_cost(*t) {
+                None => format!("{} (on a wall or rock)", t.name()),
                 Some((_, 0)) => format!("{} (free)", t.name()),
                 Some((res, n)) => format!("{} ({} {})", t.name(), n, res),
-                None => t.name().to_string(),
             })
             .chain([TAKE_DOWN.to_string()])
             .collect();
@@ -1216,6 +1250,7 @@ impl App {
             Some(Tile::Bench) => "Trinkets and coats are made here.",
             Some(Tile::Gate) => "Goes on bare floor or in place of a door. Your people have the key. Others have to break it.",
             Some(Tile::Trap) => "Closes on whoever comes in, once. Somebody sets it again. Your people know where it is.",
+            Some(Tile::Carving) => "Somebody carves what they remember best there, when they have time. A shows it.",
             Some(Tile::Hearth) => "Keeps everybody within eight steps warm in winter. It burns a log a day.",
             _ => "Leaves bare floor. You get nothing back.",
         };
@@ -1323,6 +1358,7 @@ impl App {
             ("S and W", "smelt or brew once more"),
             ("X", "trade, when somebody is at the gate"),
             ("L", "the story so far, and the news"),
+            ("A", "art: carvings, songs, things with a name"),
             ("T", "answer whoever is waiting"),
             ("Space", "stop time, or let it run"),
             ("F", "faster: x4, x12, back to x1"),

@@ -8,6 +8,7 @@
 //! tests and replays are deterministic.
 
 use crate::deep;
+use crate::lore::{Did, Piece, Thing};
 use crate::life::{Creature, Kind, Wet, MAX_WET};
 use crate::mind::{self, Bond, Fear, Grave, Mind, Want, What};
 use crate::pack::{Packer, Unpacker};
@@ -37,7 +38,8 @@ pub const MAX_MESSAGES: usize = 50;
 /// 2: levels (0.3). 3: people with a mind of their own (0.4).
 /// 4: goods that lie about, workshops, a plan (0.5).
 /// 5: cold, coats and a trader (0.6). 6: trouble, and what helps against it (0.7).
-pub const SAVE_VERSION: u32 = 6;
+/// 7: carvings, songs, things with a name (0.8).
+pub const SAVE_VERSION: u32 = 7;
 /// Highest value of any dwarf stat or skill.
 pub const STAT_MAX: u8 = 100;
 pub const SKILL_MAX: u8 = 20;
@@ -53,7 +55,7 @@ pub struct Goal {
 
 /// Where a goal stands in this list is its number in the save, so new ones go to the end.
 /// They are met in the order of [`ORDER`]; the last ones take years.
-pub const GOALS: [Goal; 18] = [
+pub const GOALS: [Goal; 20] = [
     Goal { text: "Dig into the rock", how: "Put the cursor on rock beside a tunnel and press M." },
     Goal { text: "Dig out 5 tiles of rock", how: "R marks a whole block. Somebody comes and digs it." },
     Goal { text: "Have 8 beds", how: "Press B on bare floor. Somebody fetches the wood." },
@@ -72,8 +74,10 @@ pub const GOALS: [Goal; 18] = [
     Goal { text: "A coat for everybody", how: "The trader has cloth, mushrooms give some. A bench makes coats." },
     Goal { text: "Put up a strong door", how: "3 metal, with B, on the doors to the hill. Others have to break it." },
     Goal { text: "Have a guard with a spear", how: "An anvil makes spears. Then press D and 8 for somebody." },
+    Goal { text: "A carving on a wall", how: "Put the cursor on a wall, press B and choose Carving. Then A shows it." },
+    Goal { text: "Fill a wall: 6 carvings", how: "Everybody carves what they remember best, in their own time." },
 ];
-const ORDER: [u8; GOALS.len()] = [0, 1, 10, 3, 2, 11, 4, 14, 5, 6, 16, 17, 13, 15, 7, 8, 9, 12];
+const ORDER: [u8; GOALS.len()] = [0, 1, 10, 3, 2, 11, 4, 14, 5, 6, 18, 16, 17, 13, 15, 7, 8, 19, 9, 12];
 
 /// Things that happen once and are then known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -629,6 +633,17 @@ pub struct Saved {
     pub fray: Option<Fray>,
     #[serde(default)]
     pub smiths: Vec<u8>,
+    // Art. Missing in saves from before 0.8.
+    #[serde(default)]
+    pub order: u16,
+    #[serde(default)]
+    pub pieces: Vec<Piece>,
+    #[serde(default)]
+    pub things: Vec<Thing>,
+    #[serde(default)]
+    pub to_carve: Vec<u16>,
+    #[serde(default)]
+    pub quiet_art: u8,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -702,6 +717,16 @@ pub struct World {
     pub fray: Option<Fray>,
     /// Who forged the spears nobody has taken yet, by name.
     pub(crate) smiths: Vec<u8>,
+    /// Picks who comes, one after another. 0 before 0.8: always the same.
+    pub(crate) order: u16,
+    /// Carvings and songs.
+    pub(crate) pieces: Vec<Piece>,
+    /// Picks and spears with a name.
+    pub(crate) things: Vec<Thing>,
+    /// Where somebody is to carve something.
+    pub(crate) to_carve: Vec<u16>,
+    /// Days until somebody carves a wall unasked again.
+    pub(crate) quiet_art: u8,
 }
 
 impl std::fmt::Debug for World {
@@ -830,6 +855,11 @@ impl World {
             band: Band::default(),
             fray: None,
             smiths: Vec::new(),
+            order: 0,
+            pieces: Vec::new(),
+            things: Vec::new(),
+            to_carve: Vec::new(),
+            quiet_art: 0,
         }
     }
 
@@ -838,6 +868,7 @@ impl World {
     /// A new fortress. `seed` should come from the TRNG.
     pub fn new(seed: u32) -> Self {
         let mut w = World::nowhere(seed);
+        w.order = (w.title as u32).wrapping_mul(40_503) as u16 | 1;
         w.map = vec![Tile::Rock; CELLS];
         w.flags = vec![0; CELLS];
         for _ in 0..8 {
@@ -1263,9 +1294,10 @@ impl World {
             if self.dwarves[k].health == 0 {
                 let d = self.dwarves.remove(k);
                 self.add_message(&format!("{} {}.", d.name(), d.harm.died()));
+                let mut stayed = None;
                 if matches!(d.harm, Harm::Gleaners | Harm::Slagback) {
                     self.tell_beginning();
-                    self.tell_why_they_stayed(d.name);
+                    stayed = self.tell_why_they_stayed(d.name);
                 }
                 self.write_down(format!("{} {}. {}", d.name(), d.harm.died(), d.story()).trim_end().to_string());
                 // Nobody asks about somebody who is gone.
@@ -1285,7 +1317,8 @@ impl World {
                     self.leave(d.at(), Good::Spears, 1);
                     self.smiths.push(maker);
                 }
-                self.mourn(&d);
+                self.mourn(&d, stayed);
+                self.let_go(d.name);
             } else {
                 k += 1;
             }
@@ -1327,6 +1360,8 @@ impl World {
                 "Everybody had a coat.",
                 "Now there was a door that had to be broken to come in.",
                 "",
+                "",
+                "Whoever walked through the fortress now could read what had happened in it.",
             ];
             let id = self.next_goal().unwrap_or(0);
             if !DEEDS[id].is_empty() {
@@ -1371,6 +1406,8 @@ impl World {
             Some(12) => self.has_found(Found::Bottom),
             Some(13) => self.all_of(Good::Trinkets) > 0,
             Some(14) => self.traded,
+            Some(18) => self.carvings() > 0,
+            Some(19) => self.carvings() >= 6,
             Some(16) => self.how_many(Tile::Gate) > 0,
             Some(17) => self.dwarves.iter().any(|d| d.job == Job::Guarding && d.spear.is_some()),
             Some(15) => self.dwarves.iter().all(|d| d.coat.is_some()),
@@ -1381,6 +1418,7 @@ impl World {
     fn advance_day(&mut self) {
         self.day += 1;
         self.small_talk = self.small_talk.saturating_sub(1);
+        self.quiet_art = self.quiet_art.saturating_sub(1);
         self.another_day();
         self.who_comes();
         self.spoil();
@@ -1956,6 +1994,7 @@ impl World {
             return;
         }
         self.remember(i, What::Cave, 0, z as u8);
+        self.deed(i, Good::Picks, Did::Cave, z as u8);
         let n = self.dwarves[i].name();
         self.add_message(&match (z, water) {
             (deep::BOTTOM, _) => format!("{n} has found a road on level {z}."),
@@ -2194,11 +2233,12 @@ impl World {
 
     pub fn dismantle_at(&mut self, i: usize) -> bool {
         let t = self.looks_like(i);
-        let built = matches!(t, Tile::Bed | Tile::Table | Tile::Chair | Tile::Door | Tile::Barrel | Tile::Anvil | Tile::Wall | Tile::Store | Tile::Furnace | Tile::Still | Tile::Bench | Tile::Hearth | Tile::Gate | Tile::Trap | Tile::Sprung);
+        let built = matches!(t, Tile::Bed | Tile::Table | Tile::Chair | Tile::Door | Tile::Barrel | Tile::Anvil | Tile::Wall | Tile::Store | Tile::Furnace | Tile::Still | Tile::Bench | Tile::Hearth | Tile::Gate | Tile::Trap | Tile::Sprung | Tile::Carving);
         if !built || i >= CELLS {
             return false;
         }
         self.put(i, Tile::Floor);
+        self.pieces.retain(|p| p.at as usize != i);
         self.see_behind(i);
         self.add_message(&format!("{} taken down.", t.name()));
         true
@@ -2233,7 +2273,7 @@ impl World {
 
     pub fn fortress_score(&self) -> u32 {
         let rooms = (self.how_many(Tile::Floor) + self.how_many(Tile::Store)) as u64;
-        let furniture: usize = [Tile::Bed, Tile::Table, Tile::Chair, Tile::Anvil, Tile::Barrel, Tile::Furnace, Tile::Still, Tile::Bench, Tile::Hearth, Tile::Gate, Tile::Trap].iter().map(|t| self.how_many(*t)).sum();
+        let furniture: usize = [Tile::Bed, Tile::Table, Tile::Chair, Tile::Anvil, Tile::Barrel, Tile::Furnace, Tile::Still, Tile::Bench, Tile::Hearth, Tile::Gate, Tile::Trap, Tile::Carving].iter().map(|t| self.how_many(*t)).sum();
         let furniture = furniture as u64;
         let r = &self.resources;
         let wealth = r.stone as u64 + r.wood as u64 * 2 + r.ore as u64 + r.metal as u64 * 5 + r.food as u64 + r.drinks as u64 + r.gems as u64 * 8 + r.picks as u64 * 15 + r.trinkets as u64 * 25 + r.cloth as u64 * 4 + r.coats as u64 * 12 + r.spears as u64 * 10;
@@ -2412,6 +2452,11 @@ impl World {
             band: s.band,
             fray: s.fray,
             smiths: s.smiths,
+            order: s.order,
+            pieces: s.pieces,
+            things: s.things,
+            to_carve: s.to_carve,
+            quiet_art: s.quiet_art,
         };
         if old {
             // The hill stands as it was. What is below it has been there all along.
@@ -2424,6 +2469,7 @@ impl World {
         w.mend_work();
         w.mend_winter();
         w.mend_trouble();
+        w.mend_lore();
         w.count();
         w.seen_down_to = w.flags.iter().rposition(|f| f & KNOWN != 0).map_or(0, |i| i / LEVEL);
         Ok(w)
@@ -2445,7 +2491,7 @@ impl Serialize for Stored<'_> {
         use serde::ser::SerializeStruct;
         let w = self.0;
         let orders = |stairs: bool| Each(move || w.orders.iter().filter(move |i| w.is_stairs_order(**i as usize) == stairs));
-        let mut o = s.serialize_struct("Saved", 46)?;
+        let mut o = s.serialize_struct("Saved", 51)?;
         o.serialize_field("version", &SAVE_VERSION)?;
         o.serialize_field("map", &w.map[..LEVEL].iter().map(|t| t.glyph()).collect::<String>())?;
         o.serialize_field("marks", &orders(false))?;
@@ -2492,6 +2538,11 @@ impl Serialize for Stored<'_> {
         o.serialize_field("band", &w.band)?;
         o.serialize_field("fray", &w.fray)?;
         o.serialize_field("smiths", &w.smiths)?;
+        o.serialize_field("order", &w.order)?;
+        o.serialize_field("pieces", &w.pieces)?;
+        o.serialize_field("things", &w.things)?;
+        o.serialize_field("to_carve", &w.to_carve)?;
+        o.serialize_field("quiet_art", &w.quiet_art)?;
         o.end()
     }
 }

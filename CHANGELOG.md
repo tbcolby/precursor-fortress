@@ -1,5 +1,16 @@
 # Changes
 
+## 0.8.0: Art and legends
+
+- **Carvings.** Put the cursor on a wall, or on rock beside a floor, press `b` and choose Carving. Somebody goes there in their own time and carves what they remember best. Whoever can't keep something to themselves takes a chisel without being asked. Press `a` on a carving to see the picture: the people in it are the ones who were there.
+- **Songs.** When a friend has died, somebody makes a song about them, and it is sung by the fire on winter evenings. Every line is about something that person did or something that happened to them.
+- **Things with a name.** The pick that opened a cave and the spear that stood up to somebody get a name. When whoever carried it dies, the next one takes it from the stores, and `a` tells whose it has been.
+- `a` opens a page for each of them, `c` there goes to the wall a carving is on.
+- **Other people every time.** Who comes, and in which order, belongs to the fortress now. It used to be Odda, Brum and Tilde in every game. A fortress you have keeps its people, and those who still come to it.
+- Two more goals.
+- Leaner: the most memory the app has been given in a long game is 256 KB, measured in the emulator. It was 320 KB. A saved fortress takes about half the room.
+- Put right: a giant mushroom could grow where stairs had been ordered.
+
 ## 0.7.0: Trouble
 
 - **Hungry people come to the gate** from the second year on: the gleaners, with somebody who leads them. Give them what they ask for, half of it, or nothing. They remember it. Whoever was fed may bring something back or ask to stay; whoever was sent away may come in and take it.

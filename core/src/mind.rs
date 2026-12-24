@@ -162,9 +162,15 @@ pub enum What {
     // Since 0.7. `n` says against whom.
     Fought,
     Killed,
+    // Since 0.8.
+    /// A song by the fire, about `who`.
+    Sang,
+    Carved,
+    /// Only on carvings: the day `who` came.
+    Came,
 }
 
-const WHATS: [What; 27] = [
+const WHATS: [What; 30] = [
     What::FirstDown,
     What::Bitten,
     What::SawBite,
@@ -192,6 +198,9 @@ const WHATS: [What; 27] = [
     What::Froze,
     What::Fought,
     What::Killed,
+    What::Sang,
+    What::Carved,
+    What::Came,
 ];
 
 /// In a save it is six small numbers.
@@ -229,8 +238,13 @@ impl From<Memory> for [u16; 6] {
 }
 
 impl What {
+    /// Between somebody and another one, so that everybody's own is another picture.
+    pub(crate) fn about_two(self) -> bool {
+        matches!(self, What::Friends | What::Fallout | What::Mended | What::Bedside | What::Cared | What::Overcame | What::FirstDown | What::NewFear)
+    }
+
     /// How deep it goes, and which way.
-    fn weight(self) -> i32 {
+    pub(crate) fn weight(self) -> i32 {
         match self {
             What::Lost => -9,
             What::Bitten => -7,
@@ -242,7 +256,8 @@ impl What {
             What::Froze => -6,
             What::Killed => -7,
             What::Fought => 5,
-            What::Told => 4,
+            What::Told | What::Sang | What::Carved => 4,
+            What::Came => 0,
             What::Evening => 2,
             What::FirstDown => 3,
             What::Bedside => 4,
@@ -376,6 +391,8 @@ pub enum Want {
     Fire,
     /// To a door, with a spear. Since 0.7.
     Train,
+    /// To a wall, with a chisel. Since 0.8.
+    Carve(u16),
 }
 
 /// Where somebody lies.
@@ -384,6 +401,9 @@ pub struct Grave {
     pub at: u16,
     pub name: u8,
     pub line: String,
+    /// What the songs are made of. Since 0.8.
+    #[serde(default)]
+    pub life: Option<crate::lore::Life>,
 }
 
 impl Grave {
@@ -423,6 +443,8 @@ pub enum Cause {
     Alone,
     Cold,
     Fire,
+    /// Something that was a friend's: whose, and which name.
+    Carries(u8),
     Remembers(Memory),
 }
 
@@ -435,6 +457,8 @@ impl Want {
             (Want::Bedside(n), false) => format!("Hurrying to {}, who is hurt", name_of(n)),
             (Want::Grave(n), true) => format!("At the grave of {}", name_of(n)),
             (Want::Grave(n), false) => format!("Walking to the grave of {}", name_of(n)),
+            (Want::Carve(_), true) => "Carving a wall".into(),
+            (Want::Carve(_), false) => "Looking for the right wall".into(),
             (Want::Train, true) => "Practicing at the door".into(),
             (Want::Train, false) => "Going on watch".into(),
             (Want::Fire, true) => "Getting warm".into(),
@@ -618,6 +642,9 @@ impl World {
             What::Froze => "freezing, and no fire near".into(),
             What::Fought => crate::trouble::stood_up(n),
             What::Killed => "the gleaner who died in the fight".into(),
+            What::Sang => format!("the song about {who}"),
+            What::Carved => "how the chisel felt".into(),
+            What::Came => format!("the day {who} came"),
             What::Made => "making a trinket of metal and bright stone".into(),
         }
     }
@@ -680,6 +707,9 @@ impl World {
         } else if self.fire_burns() {
             f(5, Cause::Fire);
         }
+        if let Some((whose, _)) = self.heirloom(i) {
+            f(5, Cause::Carries(whose));
+        }
         for m in &d.mind.memories {
             // Fades over a season and a bit.
             let w = m.what.weight() * m.fresh as i32 / 20;
@@ -726,6 +756,7 @@ impl World {
             Cause::Cold => "Is cold to the bone.".into(),
             Cause::Fire => "There is a fire to come home to.".into(),
             Cause::Alone => "Has been alone for too long.".into(),
+            Cause::Carries(who) => format!("Has something that was {}'s, and takes care of it.", name_of(who)),
             Cause::Remembers(m) => format!("Keeps thinking of {}.", self.memory_text(&m)),
         }
     }
@@ -941,6 +972,9 @@ impl World {
                 }
             }
         }
+        if self.look_for_a_wall(i) {
+            return true;
+        }
         // On a winter day most of them end up by the fire.
         if self.fire_burns() && self.below(2) == 0 && self.look_for_warmth(i) {
             self.dwarves[i].errand = Errand::Free { want: Want::Fire, left: 30 };
@@ -1083,6 +1117,11 @@ impl World {
                 }
             }
             Want::Train => self.practice(i, left),
+            Want::Carve(c) => {
+                if left == 1 {
+                    self.carve(i, c as usize);
+                }
+            }
             Want::Fire => {
                 // Whoever came for the company stays a little longer.
                 if self.dwarves[i].chill < 15 && left > 30 {
@@ -1136,7 +1175,7 @@ impl World {
     /// The first seven knew each other: two pairs of friends and two who are not. The same in
     /// every fortress of this name.
     pub(crate) fn old_acquaintances(&mut self) {
-        let mut names: Vec<u8> = self.dwarves.iter().map(|d| d.name).filter(|n| *n < 7).collect();
+        let mut names: Vec<u8> = self.dwarves.iter().map(|d| d.name).filter(|n| self.order != 0 || *n < 7).collect();
         names.sort_by_key(|n| (*n as u32 + 1).wrapping_mul(self.title as u32 * 2 + 1).wrapping_mul(0x9E37_79B1) >> 16);
         for (k, warmth) in [(0, 60), (2, 55), (4, -45)] {
             if let Some([a, b]) = names.get(k..k + 2) {
@@ -1148,20 +1187,23 @@ impl World {
     /// A new face among them keeps away from names that are taken.
     pub(crate) fn next_name(&mut self) -> u8 {
         let n = NAMES.len() as u8;
-        let mut pick = self.arrivals % n;
+        let mut at = self.arrivals % n;
+        let mut pick = self.name_at(at);
         for k in 0..n {
-            let c = (self.arrivals % n + k) % n;
+            let c = self.name_at((self.arrivals % n + k) % n);
             if !self.dwarves.iter().any(|d| d.name() == name_of(c)) && !self.graves.iter().any(|g| name_of(g.name) == name_of(c)) {
                 pick = c;
+                at = (self.arrivals % n + k) % n;
                 break;
             }
         }
-        self.arrivals = (pick + 1) % n;
+        self.arrivals = (at + 1) % n;
         pick
     }
 
     /// Called with the dwarf already gone from the list.
-    pub(crate) fn mourn(&mut self, dead: &crate::Dwarf) {
+    pub(crate) fn mourn(&mut self, dead: &crate::Dwarf, stayed: Option<u8>) {
+        let life = self.life_of(dead, stayed);
         for i in 0..self.dwarves.len() {
             let w = self.warmth(self.dwarves[i].name, dead.name);
             if w >= 20 {
@@ -1179,7 +1221,7 @@ impl World {
         let buried = end.is_some();
         if let Some(at) = end {
             self.put(at, Tile::Grave);
-            self.graves.push(Grave { at: at as u16, name: dead.name, line: dead.story() });
+            self.graves.push(Grave { at: at as u16, name: dead.name, line: dead.story(), life: Some(life) });
         }
         let friends: Vec<&str> = self.dwarves.iter().filter(|_| buried).filter(|d| self.warmth(d.name, dead.name) >= FRIENDS).map(|d| d.name()).collect();
         if let Some(line) = list(&friends) {

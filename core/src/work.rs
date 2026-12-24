@@ -422,7 +422,7 @@ impl World {
             }
         }
         if self.wants_spear(i) && spend(&mut self.resources.spears, 1) {
-            let maker = if self.smiths.is_empty() { u8::MAX } else { self.smiths.remove(0) };
+            let maker = self.take_up(i, Good::Spears);
             self.dwarves[i].spear = Some(maker);
         }
         let d = &self.dwarves[i];
@@ -430,7 +430,7 @@ impl World {
             return;
         }
         // The oldest one first. Without a name if it came from somewhere else.
-        let maker = if self.makers.is_empty() { u8::MAX } else { self.makers.remove(0) };
+        let maker = self.take_up(i, Good::Picks);
         self.dwarves[i].pick = Some(maker);
         let (me, n) = (self.dwarves[i].name, self.dwarves[i].name());
         if maker != me && self.dwarves.iter().any(|d| d.name == maker) {

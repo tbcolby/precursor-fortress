@@ -1,6 +1,6 @@
 # precursor-fortress
 
-A small fortress-building management sim for [Precursor](https://precursor.dev), inspired by Dwarf Fortress (it is not DF and borrows nothing from it). Seven dwarves who like, fear and remember things, a starter fortress with a name of its own, eleven levels of rock below it that nobody has seen, eighteen goals, a trader, visitors who mean well or not, twelve stories that ask you to decide something, and a chronicle that writes it all down.
+A small fortress-building management sim for [Precursor](https://precursor.dev), inspired by Dwarf Fortress (it is not DF and borrows nothing from it). Seven dwarves who like, fear and remember things, a starter fortress with a name of its own, eleven levels of rock below it that nobody has seen, twenty goals, a trader, visitors who mean well or not, twelve stories that ask you to decide something, and a chronicle that writes it all down.
 
 ## How it plays
 
@@ -14,7 +14,7 @@ A small fortress-building management sim for [Precursor](https://precursor.dev),
 - **Work runs itself.** Everybody has a job: a kind of work that comes first for them (mining, farming, woodcutting, making, carrying), "anything", or rest. Whoever has nothing of their own to do takes the first thing the fortress needs, in the order on the orders page (`o`): farm if food is short, make what is missing, carry, cut wood if wood is short, dig. The same page says how much of six things there should always be.
 - What is dug lies where it fell, the harvest lies in the fields. People carry up to ten at a time to the nearest store or barrel; only what is there counts as in the stores. Without any store it all stays where it is.
 - Six recipes: 3 ore make 2 metal (furnace), 5 food make 8 drinks (still), 3 metal and 1 wood make a good pick (anvil), a bright stone and 1 metal make a trinket (bench), 2 cloth make a coat (bench), 2 metal and 1 wood make a spear (anvil). A good pick strikes every second tick instead of every third; whoever takes it knows who made it.
-- Eighteen goals, one after another, from "Dig into the rock" to the bottom, level 11. The current one is on the map screen, and the help says how to meet it. The best score is kept from one fortress to the next.
+- Twenty goals, one after another, from "Dig into the rock" to the bottom, level 11. The current one is on the map screen, and the help says how to meet it. The best score is kept from one fortress to the next.
 - **Farming** dwarves work the farm plots and produce food (not in winter); crops are planted each spring and harvested each autumn (5 food per crop). **Woodcutting** dwarves go up to the surface and fell trees for wood; young trees grow each spring. Dwarves walk a tile a tick and work every third tick. Skills improve slowly with use.
 - Needs come first, then the job resumes: dwarves eat when hungry and sleep when tired, and keep the job you gave them.
 - Happiness drifts up or down with their life: food, drink, rest, a bed for everyone, and tables and chairs. Only a dwarf below 35 may throw a tantrum.
@@ -32,6 +32,10 @@ A small fortress-building management sim for [Precursor](https://precursor.dev),
 - Bonds run from -100 to 100 between two people and grow from meals, evenings, work and danger shared, all of it in the simulation. From 50 they are friends (three close ones at most), below -40 they don't speak: they quarrel when they meet, and only something that counts mends it, such as sitting with the other when hurt. The first seven bring two friendships and one grudge with them.
 - A dwarf below 75 health lies down until better. A friend who sits with them makes it go half as fast again.
 - Everybody remembers up to seven things, each written down with its season when it happened. They fade as a mood, and the page says what weighs most now.
+- **Carvings** are asked for in the build menu, on a wall or on rock beside a floor, 24 at most. Somebody goes there in their own time and carves for four days what weighs most in their memory and is on no wall yet. Now and then somebody with a strong memory does it unasked, on a wall of the hill.
+- **Songs**: if somebody by the fire has lost a friend who has a grave, they make a song about them, ten at most. Its lines are made from what is known about the dead: cells dug, trees felled, how deep they went, their closest friend, how they died, for whom they stayed. Singing makes the loss weigh less.
+- **Things with a name**: a pick gets one when it opens a cave, a spear when whoever struck the most blows in a fight that was won carries it, eight at most. When their owner dies they lie there like anything else, and the next who takes a pick or a spear from the stores takes that one first. It can be sold.
+- Who comes to a fortress, and in which order, is picked from 72 names by its seed. Fortresses from before 0.8 keep the old order.
 - Whoever dies gets a grave on the nearest free floor. It can be walked over, not built on.
 - The chronicle (`l`) keeps the founding, the stories, goals, newcomers and deaths by year and season, 60 lines at most. A dwarf's page says what they have dug and felled and what they are known for, and so does their line in the chronicle when they die. A fortress that falls or is abandoned joins the legends under the chronicle (the last 20).
 - The surface follows the seasons: flowers, leaves on the ground, snow. If the cat may stay it walks about on the map, and everybody is a little happier.
@@ -42,12 +46,13 @@ A small fortress-building management sim for [Precursor](https://precursor.dev),
 
 | Screen | Keys |
 |---|---|
-| Map | Arrows move the cursor; `,` and `.` (or F2 and F3) one level up or down; `m` or Enter mark/unmark dig; `r` mark a block; `g` stairs down; `b` build; `d` dwarves; `c` go to the next dwarf; `l` chronicle; `t` the story that is waiting; `o` orders; `i` stores; `x` trade; `s` smelt once more; `w` brew once more; Space pause; `f` speed; `n` twice to start over; `?` or F1 help; Backspace or F4 leave |
+| Map | Arrows move the cursor; `,` and `.` (or F2 and F3) one level up or down; `m` or Enter mark/unmark dig; `r` mark a block; `g` stairs down; `b` build; `d` dwarves; `c` go to the next dwarf; `l` chronicle; `a` carvings, songs and things with a name; `t` the story that is waiting; `o` orders; `i` stores; `x` trade; `s` smelt once more; `w` brew once more; Space pause; `f` speed; `n` twice to start over; `?` or F1 help; Backspace or F4 leave |
 | Block | Arrows to the other corner, Enter or `r` mark all of it (or call it off if all is marked), Backspace never mind |
 | Dwarves | Up/Down pick, `1` to `8` give a job, Enter detail, `c` show on the map, Backspace or F4 back |
 | Dwarf detail | Up/Down next dwarf; `1` idle, `2` mining, `3` farming, `4` woodcutting, `5` making, `6` carrying, `7` anything, `8` guarding; Backspace or F4 back |
 | Build | Up/Down pick, Enter build at the cursor or take down what is there, Backspace or F4 back |
 | Orders | Up/Down pick, Left/Right move a kind of work up or down, or keep less or more; `i` stores; Backspace or F4 back |
+| Art | Up/Down the others, `c` go to the wall it is on, Backspace or F4 back |
 | Stores | Up/Down pick, Enter ask for one more, `o` orders, Backspace or F4 back |
 | Gate | `1` give all, `2` half, `3` nothing, or Up/Down and Enter; Backspace later, `t` opens it again |
 | Trade | Up/Down pick, Left give, Right take, Enter shake hands, `n` more of it next year, Backspace or F4 back |
@@ -60,11 +65,11 @@ The menu key (centre of the D-pad) is consumed by Xous and never reaches the app
 
 ## Storage
 
-PDDB dictionary `fortress`, key `fortress`: one versioned JSON blob (12 to 40 KB: map, what has been seen, orders, dwarves, resources, calendar, messages, chronicle, RNG state). It is saved when the app leaves or goes to the background, every 600 ticks (10 minutes at normal speed) of play, and when the fortress falls; only if something changed. Data that can't be read or is from a newer version is never overwritten (the game then runs unsaved), and a basis change doesn't replace a game with unsaved progress. Maps are validated on load, so a damaged save is rejected rather than trusted; damaged parts of the story are left out and the fortress still opens. Key `legends` holds the fortresses of old, written when one ends. Every fortress saved since the first version opens: 0.2's hill is kept to the last cell, and what is under it is made from the fortress's name, so it is the same each time. Fortresses from before 0.2 also get a name and start their chronicle from that day.
+PDDB dictionary `fortress`, key `fortress`: one versioned JSON text, packed to 6 to 20 KB by `core/src/pack.rs` (map, what has been seen, orders, dwarves, resources, calendar, messages, chronicle, RNG state). It is saved when the app leaves or goes to the background, every 600 ticks (10 minutes at normal speed) of play, and when the fortress falls; only if something changed. Data that can't be read or is from a newer version is never overwritten (the game then runs unsaved), and a basis change doesn't replace a game with unsaved progress. Maps are validated on load, so a damaged save is rejected rather than trusted; damaged parts of the story are left out and the fortress still opens. Key `legends` holds the fortresses of old, written when one ends. Every fortress saved since the first version opens: 0.2's hill is kept to the last cell, and what is under it is made from the fortress's name, so it is the same each time. Fortresses from before 0.2 also get a name and start their chronicle from that day.
 
 ## Limitations
 
-- Nobody fights. Building is done the moment you ask for it, from what is in the stores. Water is a flood that spreads and dries, not a simulation of water.
+- Building is done the moment you ask for it, from what is in the stores. Water is a flood that spreads and dries, not a simulation of water.
 - It has run in an emulator that runs the real Xous, never on a device. `capture.py` for Renode is written but has not been run.
 - The map goes to another level or half a window on at most four times a second, so that holding the key never makes the screen flicker.
 
@@ -90,6 +95,9 @@ core/src/trouble.rs   gleaners, slagbacks, doors, traps, guards
 core/src/winter.rs    cold, fire, the trader, evenings
 core/src/work.rs      goods, carrying, workshops, what comes first
 core/src/mind.rs      likes, fears, bonds, memories, free time, graves
+core/src/lore.rs      carvings, songs, picks and spears with a name
+core/src/scene.rs     the big pictures of them
+core/src/pack.rs      saves made small
 core/src/tale.rs      the twelve stories, their pictures and what comes of them
 core/src/canvas.rs    a one-bit picture in memory
 core/src/art.rs       every picture on the map
@@ -100,6 +108,7 @@ src/main.rs, app.rs   GAM registration, key mapping, screens, saving
 src/app/plan.rs       the pages about work and stores
 src/app/trade.rs      the page with the trader
 src/app/gate.rs       the page with whoever is at the gate
+src/app/gallery.rs    the page with a carving, a song or a thing with a name
 ```
 
 ## Author

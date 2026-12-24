@@ -1054,6 +1054,42 @@ pub fn person(name: u8) -> Sprite {
     BODY.under(BEARDS[(n + n / 6) % 4]).under(HATS[n % 6])
 }
 
+/// Four kinds of carvings, small: people, beasts, places, and somebody who is gone.
+pub static CARVED: [Sprite; 4] = [
+    Sprite::new([
+        "################", "#oooooooooooooo#", "#o############o#", "#o##oo####oo##o#", "#o##oo####oo##o#", "#o############o#", "#o#oooo##oooo#o#", "#o#oooo##oooo#o#",
+        "#o##oooooooo##o#", "#o##oo####oo##o#", "#o##oo####oo##o#", "#o##oo####oo##o#", "#o############o#", "#oooooooooooooo#", "################", "oooooooooooooooo",
+    ]),
+    Sprite::new([
+        "################", "#oooooooooooooo#", "#o############o#", "#o#o####o#####o#", "#o#oo##oo##oo#o#", "#o##oooooo#oo#o#", "#o##o#ooooooo#o#", "#o###oooooooo#o#",
+        "#o#ooooooooo##o#", "#o##oo#oo#oo##o#", "#o##o##o##o###o#", "#o############o#", "#o############o#", "#oooooooooooooo#", "################", "oooooooooooooooo",
+    ]),
+    Sprite::new([
+        "################", "#oooooooooooooo#", "#o############o#", "#o#####oo#####o#", "#o####oooo####o#", "#o###oooooo###o#", "#o##ooo##ooo##o#", "#o##oo####oo##o#",
+        "#o#ooo####ooo#o#", "#o#oo######oo#o#", "#o#oo######oo#o#", "#o#oo######oo#o#", "#o############o#", "#oooooooooooooo#", "################", "oooooooooooooooo",
+    ]),
+    Sprite::new([
+        "################", "#oooooooooooooo#", "#o############o#", "#o####oooo####o#", "#o###oooooo###o#", "#o###oo##oo###o#", "#o###o####o###o#", "#o###oo##oo###o#",
+        "#o###oo##oo###o#", "#o###oooooo###o#", "#o###oooooo###o#", "#o#oooooooooo#o#", "#o############o#", "#oooooooooooooo#", "################", "oooooooooooooooo",
+    ]),
+];
+
+pub fn carving(what: Option<crate::mind::What>) -> &'static Sprite {
+    use crate::mind::What::*;
+    &CARVED[match what {
+        Some(Bitten | SawBite | Fought) => 1,
+        Some(FirstDown | Cave | Flood | Gem | Came) => 2,
+        Some(Lost | Killed | Froze | Hungry | NewFear) => 3,
+        _ => 0,
+    }]
+}
+
+/// Where somebody is to carve.
+pub const CHISEL: Sprite = Sprite::new([
+    "................", "..oooooooooooo..", ".o############o.", ".o#oooooooooo#o.", ".o#ooooooo##o#o.", ".o#oooooo###o#o.", ".o#ooooo###oo#o.", ".o#oooo###ooo#o.",
+    ".o#ooo###oooo#o.", ".o#oo##oooooo#o.", ".o#oo#ooooooo#o.", ".o#oooooooooo#o.", ".o############o.", "..oooooooooooo..", "................", "................",
+]);
+
 /// Small signs for the stores, 11 by 11 in the top left corner: stone, wood, food, drink, ore, metal, bright stones, good
 /// picks, trinkets, cloth, coats, spears. The same signs lie on the ground.
 pub const STORES: [Sprite; 12] = [

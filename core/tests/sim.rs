@@ -754,8 +754,9 @@ fn the_dead_are_remembered_with_what_they_did() {
     let (name, story) = (w.dwarves[0].name(), w.dwarves[0].story());
     assert!(story.ends_with("Known for knocking back."));
     w.step();
-    let last = w.chapters().back().unwrap();
-    assert_eq!(last.text, format!("{name} starved. {story}"));
+    // After it, at the most, who buried them.
+    let line = format!("{name} starved. {story}");
+    assert!(w.chapters().iter().rev().take(2).any(|c| c.text == line), "{:?}", w.chapters());
 }
 
 #[test]

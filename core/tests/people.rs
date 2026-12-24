@@ -122,7 +122,7 @@ fn quiet(seed: u32) -> World {
     let mut w = World::new(seed);
     w.resources.food = 9_000;
     w.resources.drinks = 9_000;
-    w
+    common::numbered(w)
 }
 
 #[test]
@@ -298,7 +298,8 @@ fn people_who_do_not_speak_quarrel_when_they_meet_but_not_all_day() {
             let new = w.dwarves[0].mind.cross;
             if new > old {
                 assert!(old <= 1 && new == 60);
-                assert!(apart(w.dwarves[0].at(), w.dwarves[1].at()).is_some_and(|n| n <= 1));
+                let close = |d: &Dwarf| w.warmth(0, d.name) <= GRUDGE && apart(w.dwarves[0].at(), d.at()).is_some_and(|n| n <= 1);
+                assert!(w.dwarves[1..].iter().any(close));
                 quarrels += 1;
             }
         }

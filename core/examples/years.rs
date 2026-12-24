@@ -64,6 +64,11 @@ fn play(w: &mut World, kind: u32) {
                 w.build_at(i, tile).ok();
             }
         }
+        // A wall for whoever has something to tell.
+        if t % 1200 == 400 {
+            let free = (0..LEVEL).find(|&i| w.tile(i) == Tile::Wall && i > 7 * 40 && w.tile(i - 40) == Tile::Floor && !w.is_carve_order(i));
+            free.map(|i| w.order_carving(i));
+        }
         if w.marked_count() < 8 {
             let z = (0..LEVELS).rev().find(|&z| z <= w.deepest()).unwrap_or(0);
             w.order_stairs(cell(20 + z % 2, 26, z));
@@ -130,8 +135,19 @@ fn main() {
             println!("  {} {}: {}", m.season.name(), m.year, w.memory_text(m));
         }
     }
+    for p in w.pieces() {
+        println!("\n{} {}, by {}: {}", p.season.name(), p.year, w.piece_by(p), w.piece_text(p));
+        for l in w.verses(p) {
+            println!("    {l}");
+        }
+    }
+    for t in w.things() {
+        println!("\n{}: {}", t.name(), w.thing_text(t).join(" "));
+    }
     println!("{:?}", w.resources);
     if let Ok(to) = std::env::var("SAVE") {
-        std::fs::write(to, serde_json::to_vec(&w.to_saved()).unwrap()).unwrap();
+        // As the app stores it, or as text.
+        let b = if to.ends_with(".json") { serde_json::to_vec(&w.to_saved()).unwrap() } else { w.to_bytes().unwrap() };
+        std::fs::write(to, b).unwrap();
     }
 }
