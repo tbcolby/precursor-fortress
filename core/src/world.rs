@@ -8,6 +8,7 @@
 //! tests and replays are deterministic.
 
 use crate::deep;
+use crate::history::{Ruin, Year};
 use crate::lore::{Did, Piece, Thing};
 use crate::life::{Creature, Kind, Wet, MAX_WET};
 use crate::mind::{self, Bond, Fear, Grave, Mind, Want, What};
@@ -38,8 +39,8 @@ pub const MAX_MESSAGES: usize = 50;
 /// 2: levels (0.3). 3: people with a mind of their own (0.4).
 /// 4: goods that lie about, workshops, a plan (0.5).
 /// 5: cold, coats and a trader (0.6). 6: trouble, and what helps against it (0.7).
-/// 7: carvings, songs, things with a name (0.8).
-pub const SAVE_VERSION: u32 = 7;
+/// 7: carvings, songs, things with a name (0.8). 8: years, and an old fortress below (0.9).
+pub const SAVE_VERSION: u32 = 8;
 /// Highest value of any dwarf stat or skill.
 pub const STAT_MAX: u8 = 100;
 pub const SKILL_MAX: u8 = 20;
@@ -124,10 +125,13 @@ pub struct Legend {
     /// Whole years it stood.
     pub years: u32,
     pub score: u32,
+    /// Which book on the shelf is its own. 0 if there is none: it is from before 0.9.
+    #[serde(default)]
+    pub book: u32,
 }
 
 /// Lines the chronicle keeps.
-pub const MAX_CHAPTERS: usize = 60;
+pub const MAX_CHAPTERS: usize = 100;
 /// Longest line it takes from a save.
 const CHAPTER_LEN: usize = 240;
 
@@ -644,6 +648,11 @@ pub struct Saved {
     pub to_carve: Vec<u16>,
     #[serde(default)]
     pub quiet_art: u8,
+    // History. Missing in saves from before 0.9.
+    #[serde(default)]
+    pub annals: Vec<Year>,
+    #[serde(default)]
+    pub ruin: Option<Ruin>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -727,6 +736,10 @@ pub struct World {
     pub(crate) to_carve: Vec<u16>,
     /// Days until somebody carves a wall unasked again.
     pub(crate) quiet_art: u8,
+    /// The years so far, in numbers.
+    pub(crate) annals: Vec<Year>,
+    /// What lies below because another fortress stood here.
+    pub(crate) ruin: Option<Ruin>,
 }
 
 impl std::fmt::Debug for World {
@@ -860,13 +873,18 @@ impl World {
             things: Vec::new(),
             to_carve: Vec::new(),
             quiet_art: 0,
+            annals: Vec::new(),
+            ruin: None,
         }
     }
 
     pub fn is_nowhere(&self) -> bool { self.map.is_empty() }
 
     /// A new fortress. `seed` should come from the TRNG.
-    pub fn new(seed: u32) -> Self {
+    pub fn new(seed: u32) -> Self { World::over(seed, None) }
+
+    /// A new fortress where an old one stood.
+    pub fn over(seed: u32, ruin: Option<Ruin>) -> Self {
         let mut w = World::nowhere(seed);
         w.order = (w.title as u32).wrapping_mul(40_503) as u16 | 1;
         w.map = vec![Tile::Rock; CELLS];
@@ -882,10 +900,15 @@ impl World {
         w.creatures = deep::make(&mut w.map, seed);
         w.count();
         w.flags[..LEVEL].fill(KNOWN);
+        w.ruin = ruin;
         w.spawn_dwarves();
         w.old_acquaintances();
         w.add_message("The fortress is founded!");
         w.write_down(format!("Seven dwarves came to the hill and called it {}.", w.name()));
+        if let Some(r) = w.ruin.take() {
+            w.bury(r);
+        }
+        w.count_year(|_| {});
         w
     }
 
@@ -1156,16 +1179,27 @@ impl World {
 
     /// What is left when it is over.
     pub fn legend(&self) -> Legend {
-        Legend { name: self.name(), years: (self.year as u32).saturating_sub(1), score: self.fortress_score() }
+        Legend { name: self.name(), years: (self.year as u32).saturating_sub(1), score: self.fortress_score(), book: 0 }
     }
 
     /// Put something in the chronicle, for ever.
     pub(crate) fn write_down(&mut self, text: String) {
         self.chapters.push_back(Chapter { year: self.year, season: self.season, text });
         if self.chapters.len() > MAX_CHAPTERS {
-            // The founding stays.
-            self.chapters.remove(1);
+            let k = self.least_line();
+            self.chapters.remove(k);
         }
+    }
+
+    /// The line the book can best do without: the first that is written again later, word for word, or
+    /// else the first of the year that has the most. The founding stays, and so does whatever tells
+    /// of a death.
+    fn least_line(&self) -> usize {
+        let all = &self.chapters;
+        let dead = |t: &str| self.graves.iter().any(|g| t.starts_with(g.name()));
+        let again = (1..all.len()).find(|&k| all.iter().skip(k + 1).any(|c| c.text == all[k].text));
+        let of = |year: u16| all.iter().filter(|c| c.year == year).count();
+        again.unwrap_or_else(|| (1..all.len()).max_by_key(|&k| (!dead(&all[k].text), of(all[k].year), usize::MAX - k)).unwrap_or(0))
     }
 
     pub fn chapters(&self) -> &VecDeque<Chapter> { &self.chapters }
@@ -1293,6 +1327,7 @@ impl World {
         while k < self.dwarves.len() {
             if self.dwarves[k].health == 0 {
                 let d = self.dwarves.remove(k);
+                self.count_year(|y| y.died = y.died.saturating_add(1));
                 self.add_message(&format!("{} {}.", d.name(), d.harm.died()));
                 let mut stayed = None;
                 if matches!(d.harm, Harm::Gleaners | Harm::Slagback) {
@@ -1434,7 +1469,9 @@ impl World {
         self.day = 1;
         self.season = self.season.next();
         if self.season == Season::Spring {
+            self.count_year(|_| {});
             self.year = self.year.saturating_add(1);
+            self.count_year(|_| {});
             self.add_message(&format!("Year {} begins!", self.year));
         }
         self.add_message(&format!("{} has arrived.", self.season.name()));
@@ -1688,6 +1725,10 @@ impl World {
         d.deepest = d.deepest.max(z as u8);
         if deeper {
             self.remember(i, What::FirstDown, 0, z as u8);
+            if let Some(way) = self.hollow(to) {
+                let n = self.dwarves[i].name();
+                self.add_message(&format!("{n} knocks on the rock. It sounds hollow {way}."));
+            }
         }
         if self.is_wet(to) && self.tick % 4 == 0 {
             let d = &mut self.dwarves[i];
@@ -1913,8 +1954,11 @@ impl World {
         }
         if let Some(&c) = caves.first() {
             let seen = self.see_caves(caves);
-            self.tell_of_cave(i, c / LEVEL, seen);
+            if !self.enters_ruin(Some(i)) {
+                self.tell_of_cave(i, c / LEVEL, seen);
+            }
         }
+        self.finds_old_work(i, p);
         if around().any(|c| self.tile(c) == Tile::Water) && z > 0 && !t.open_cave() {
             self.let_water_in(p);
             let n = self.dwarves[i].name();
@@ -1936,6 +1980,7 @@ impl World {
                 let c = cell(u, v, z);
                 if !self.map[c].open_cave() {
                     self.flags[c] |= KNOWN;
+                    self.think_again(c);
                 }
             }
         }
@@ -1958,12 +2003,13 @@ impl World {
         let caves: Vec<usize> = b"wens".iter().filter_map(|w| step(p, *w)).filter(|&c| self.tile(c).open_cave() && !self.is_known(c)).collect();
         if !caves.is_empty() {
             self.see_caves(caves);
+            self.enters_ruin(None);
         }
     }
 
     /// Everything open that hangs together with these cells, also down a slope. Returns how many
     /// cells of cave that is, and of water.
-    fn see_caves(&mut self, mut todo: Vec<usize>) -> (usize, usize) {
+    pub(crate) fn see_caves(&mut self, mut todo: Vec<usize>) -> (usize, usize) {
         let (mut open, mut water) = (0, 0);
         while let Some(c) = todo.pop() {
             // A cut through old stairs may lead to a cell twice.
@@ -2097,6 +2143,7 @@ impl World {
             let d = self.new_dwarf(x, y, Job::Helping);
             let n = d.name();
             self.dwarves.push(d);
+            self.count_year(|y| y.came = y.came.saturating_add(1));
             self.add_message(&format!("{n} has joined the fortress."));
             self.write_down(format!("{n} came up the hill and stayed."));
         }
@@ -2273,7 +2320,7 @@ impl World {
 
     pub fn fortress_score(&self) -> u32 {
         let rooms = (self.how_many(Tile::Floor) + self.how_many(Tile::Store)) as u64;
-        let furniture: usize = [Tile::Bed, Tile::Table, Tile::Chair, Tile::Anvil, Tile::Barrel, Tile::Furnace, Tile::Still, Tile::Bench, Tile::Hearth, Tile::Gate, Tile::Trap, Tile::Carving].iter().map(|t| self.how_many(*t)).sum();
+        let furniture: usize = [Tile::Bed, Tile::Table, Tile::Chair, Tile::Anvil, Tile::Barrel, Tile::Furnace, Tile::Still, Tile::Bench, Tile::Hearth, Tile::Gate, Tile::Trap].iter().map(|t| self.how_many(*t)).sum::<usize>() + self.carvings();
         let furniture = furniture as u64;
         let r = &self.resources;
         let wealth = r.stone as u64 + r.wood as u64 * 2 + r.ore as u64 + r.metal as u64 * 5 + r.food as u64 + r.drinks as u64 + r.gems as u64 * 8 + r.picks as u64 * 15 + r.trinkets as u64 * 25 + r.cloth as u64 * 4 + r.coats as u64 * 12 + r.spears as u64 * 10;
@@ -2457,6 +2504,8 @@ impl World {
             things: s.things,
             to_carve: s.to_carve,
             quiet_art: s.quiet_art,
+            annals: s.annals,
+            ruin: s.ruin,
         };
         if old {
             // The hill stands as it was. What is below it has been there all along.
@@ -2470,6 +2519,7 @@ impl World {
         w.mend_winter();
         w.mend_trouble();
         w.mend_lore();
+        w.mend_history();
         w.count();
         w.seen_down_to = w.flags.iter().rposition(|f| f & KNOWN != 0).map_or(0, |i| i / LEVEL);
         Ok(w)
@@ -2491,7 +2541,7 @@ impl Serialize for Stored<'_> {
         use serde::ser::SerializeStruct;
         let w = self.0;
         let orders = |stairs: bool| Each(move || w.orders.iter().filter(move |i| w.is_stairs_order(**i as usize) == stairs));
-        let mut o = s.serialize_struct("Saved", 51)?;
+        let mut o = s.serialize_struct("Saved", 53)?;
         o.serialize_field("version", &SAVE_VERSION)?;
         o.serialize_field("map", &w.map[..LEVEL].iter().map(|t| t.glyph()).collect::<String>())?;
         o.serialize_field("marks", &orders(false))?;
@@ -2543,6 +2593,8 @@ impl Serialize for Stored<'_> {
         o.serialize_field("things", &w.things)?;
         o.serialize_field("to_carve", &w.to_carve)?;
         o.serialize_field("quiet_art", &w.quiet_art)?;
+        o.serialize_field("annals", &w.annals)?;
+        o.serialize_field("ruin", &w.ruin)?;
         o.end()
     }
 }

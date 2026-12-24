@@ -1,6 +1,7 @@
 //! Input, saving and drawing for the fortress sim. All rules live in
 //! `fortress-core`.
 
+use fortress_core::history::{Book, RUIN};
 use fortress_core::lore::MAX_CARVINGS;
 use fortress_core::mind::PETS;
 use fortress_core::tale::{Tale, QUIRKS};
@@ -30,6 +31,8 @@ mod trade;
 mod gate;
 #[path = "app/gallery.rs"]
 mod gallery;
+#[path = "app/book.rs"]
+mod book;
 
 const STATE_KEY: &str = "fortress";
 /// The fortresses that fell or were abandoned.
@@ -96,8 +99,10 @@ enum Page {
     Dwarves,
     Detail,
     Build,
-    /// The chronicle.
+    /// The book, this fortress's or an old one's.
     Log,
+    /// Where the old books are.
+    Shelf,
     /// Every message, the way the map shows them.
     News,
     Tale,
@@ -161,8 +166,12 @@ pub struct App {
     in_legends: bool,
     /// The answer highlighted on a story, and what came of the one just given.
     choice: usize,
-    /// The chronicle goes back further than the page shows.
-    more_above: bool,
+    /// The book from the shelf that is open, and the page of the open book.
+    old_book: Option<Book>,
+    leaf: usize,
+    shelf: ListState,
+    /// You want to answer the story later.
+    put_off: bool,
     /// The stores can't pay for the answer just tried.
     short: bool,
     came_of_it: Option<(&'static Tale, String)>,
@@ -212,7 +221,10 @@ impl App {
             legends: None,
             in_legends: false,
             choice: 0,
-            more_above: false,
+            old_book: None,
+            leaf: 0,
+            shelf: ListState::default(),
+            put_off: false,
             short: false,
             came_of_it: None,
         };
@@ -289,21 +301,6 @@ impl App {
         }
     }
 
-    /// The fortress is over, one way or another.
-    fn remember_it(&mut self) {
-        if std::mem::replace(&mut self.in_legends, true) || self.world.tick == 0 {
-            return;
-        }
-        let l = self.world.legend();
-        let Some(all) = self.legends.as_mut() else { return };
-        all.push(l);
-        let extra = all.len().saturating_sub(MAX_LEGENDS);
-        all.drain(..extra);
-        if let Err(e) = self.store.save(LEGENDS_KEY, all) {
-            log::error!("fortress: legends not saved: {:?}", e.kind());
-        }
-    }
-
     /// How often [`on_tick`](Self::on_tick) wants to be called. Ask again after every key.
     pub fn interval_ms(&self) -> usize { SPEEDS[self.speed].1 }
 
@@ -333,7 +330,8 @@ impl App {
                 self.open_trade();
                 break;
             }
-            if self.world.tale().is_some() && self.page == Page::Map {
+            self.put_off &= self.world.tale().is_some();
+            if self.world.tale().is_some() && !self.put_off && self.page == Page::Map {
                 // Something is happening, and it waits for you.
                 self.choice = 0;
                 self.page = Page::Tale;
@@ -397,23 +395,22 @@ impl App {
         let asked = std::mem::take(&mut self.restart_asked);
         if self.world.is_over() {
             // Its book can still be read.
-            if matches!(self.page, Page::Log | Page::News) {
-                self.key_log(key);
-                return Action::Stay;
+            match self.page {
+                Page::Log => self.key_book(key),
+                Page::News => self.key_log(key),
+                Page::Shelf => self.key_shelf(key),
+                _ => return self.key_ended(key),
             }
-            if matches!(key, Key::Char('l' | 'L')) {
-                self.log_scroll = 0;
-                self.page = Page::Log;
-                return Action::Stay;
-            }
-            return self.key_fallen(key);
+            return Action::Stay;
         }
         match self.page {
             Page::Map => return self.key_map(key, asked),
             Page::Dwarves => self.key_dwarves(key),
             Page::Detail => self.key_detail(key),
             Page::Build => self.key_build(key),
-            Page::Log | Page::News => self.key_log(key),
+            Page::Log => self.key_book(key),
+            Page::Shelf => self.key_shelf(key),
+            Page::News => self.key_log(key),
             Page::Tale => self.key_tale(key),
             Page::Orders => self.key_orders(key),
             Page::Stores => self.key_stores(key),
@@ -436,9 +433,11 @@ impl App {
     fn new_fortress(&mut self) {
         self.remember_it();
         self.in_legends = false;
+        self.put_off = false;
         let best = self.world.best;
         self.world = World::nowhere(0);
-        self.world = World::new(fresh_seed(&mut self.trng));
+        let old = self.old_place();
+        self.world = World::over(fresh_seed(&mut self.trng), old);
         self.world.best = best;
         self.dirty = true;
         self.last_save_tick = 0;
@@ -448,16 +447,20 @@ impl App {
         self.paused = false;
         self.corner = None;
         self.help_page = 0;
+        self.speed = 0;
         (self.cx, self.cy, self.cz) = (MAP_W / 2, 8, 0);
     }
 
-    fn key_fallen(&mut self, key: Key) -> Action {
+    /// Its book can still be read.
+    fn key_ended(&mut self, key: Key) -> Action {
         if key.is_back() {
             self.save_if_dirty();
             return Action::Leave;
         }
-        if key == Key::Enter {
-            self.new_fortress();
+        match key {
+            Key::Enter => self.new_fortress(),
+            Key::Char('l' | 'L') => self.open_book(),
+            _ => {}
         }
         Action::Stay
     }
@@ -512,10 +515,7 @@ impl App {
                         self.status = "Nobody is waiting for an answer.".into();
                     }
                 }
-                'l' => {
-                    self.log_scroll = 0;
-                    self.page = Page::Log;
-                }
+                'l' => self.open_book(),
                 's' => self.status = self.ask(0),
                 'w' => self.status = self.ask(1),
                 'o' => {
@@ -552,6 +552,7 @@ impl App {
 
     fn open_help(&mut self) {
         self.help_page = 0;
+        self.speed = 0;
         self.page = Page::Help;
     }
 
@@ -574,7 +575,11 @@ impl App {
         }
         self.cz = to;
         self.corner = None;
-        self.status = if to == 0 { "The hill.".into() } else { format!("Level {to}: {}.", stone(to)) };
+        self.status = match self.world.ruin().filter(|r| r.found && to == RUIN) {
+            Some(r) => format!("Level {to}: {}, and the hall of {}.", stone(to), r.name),
+            None if to == 0 => "The hill.".into(),
+            None => format!("Level {to}: {}.", stone(to)),
+        };
     }
 
     /// The picture has just moved. The device waits when it draws (see [`draw_map`](Self::draw_map)),
@@ -751,6 +756,7 @@ impl App {
             Key::Enter | Key::Char(' ') => self.choice,
             // Not now: it waits, and time goes on.
             k if k.is_back() => {
+                self.put_off = true;
                 self.page = Page::Map;
                 self.status = "It waits a while. T opens it again.".into();
                 return;
@@ -774,13 +780,7 @@ impl App {
         match key {
             k if k.is_back() => self.page = Page::Map,
             Key::Char('l' | 'L') | Key::Enter => {
-                self.page = if self.page == Page::Log { Page::News } else { Page::Log };
-                self.log_scroll = 0;
-            }
-            Key::Up if self.page == Page::Log => {
-                if self.more_above {
-                    self.log_scroll += 1;
-                }
+                self.open_book();
             }
             Key::Up => self.log_scroll = (self.log_scroll + 1).min(self.world.messages().len().saturating_sub(1)),
             Key::Down => self.log_scroll = self.log_scroll.saturating_sub(1),
@@ -797,7 +797,7 @@ impl App {
         if !map {
             self.screen.clear();
         }
-        if self.world.is_over() && !matches!(self.page, Page::Log | Page::News) {
+        if self.world.is_over() && !matches!(self.page, Page::Log | Page::News | Page::Shelf) {
             self.draw_fallen();
         } else {
             match self.page {
@@ -805,7 +805,8 @@ impl App {
                 Page::Dwarves => self.draw_dwarves(),
                 Page::Detail => self.draw_detail(),
                 Page::Build => self.draw_build(),
-                Page::Log => self.draw_chronicle(),
+                Page::Log => self.draw_book(),
+                Page::Shelf => self.draw_shelf(),
                 Page::News => self.draw_log(),
                 Page::Tale => self.draw_tale(),
                 Page::Help => self.draw_help(),
@@ -830,20 +831,8 @@ impl App {
             1 => "It stood for a year.".to_string(),
             n => format!("It stood for {n} years."),
         };
-        // The hill in winter, with a stone for each of the last ones.
         let ground = top + 92;
-        let mid = s.size().x / 2;
-        let slope = |i: isize| (Point::new(mid - 40 - i * i / 6, ground - 60 + i * 2), Point::new(mid + 40 + i * i / 6, ground - 59 + i * 2));
-        s.fill_rects((0..30).step_by(3).map(slope), PixelColor::Dark);
-        s.fill(Point::new(mid - 14, ground - 28), Point::new(mid + 14, ground), PixelColor::Dark);
-        s.line(Point::new(0, ground + 1), Point::new(s.size().x - 1, ground + 1));
-        for (i, x) in [20isize, 48, mid * 2 - 60, mid * 2 - 32].into_iter().enumerate() {
-            let h = 18 + (i as isize % 2) * 6;
-            s.fill(Point::new(x, ground - h), Point::new(x + 11, ground), PixelColor::Light);
-            s.frame(Point::new(x, ground - h), Point::new(x + 11, ground), 1);
-            s.line(Point::new(x + 3, ground - h + 5), Point::new(x + 8, ground - h + 5));
-            s.line(Point::new(x + 3, ground - h + 8), Point::new(x + 8, ground - h + 8));
-        }
+        self.draw_hill(ground, 4);
         let mut y = ground + 10;
         y = s.para(y, bottom, GlyphStyle::Regular, &format!("The last dwarf is gone. {lasted}")) + 4;
         // The last thing worth telling, other than the end itself.
@@ -930,49 +919,6 @@ impl App {
             let have = format!("There is not enough for that. You have {} stone, {} food and {} drinks.", r.stone, r.food, r.drinks);
             s.para(y + 6, bottom, GlyphStyle::Regular, &have);
         }
-    }
-
-    /// The history of the place, by year and season. Scrolls by whole lines of it.
-    fn draw_chronicle(&mut self) {
-        let s = &self.screen;
-        let w = &self.world;
-        let top = s.header(&format!("The story of {}", w.name()));
-        let bottom = s.footer("↑ older  ↓ newer  L daily news  Backspace back");
-        let all = w.chapters();
-        let columns = s.size().x - 12;
-        // How many fit, counted back from the newest one shown. About 48 characters to a line.
-        let lh = s.line_height(GlyphStyle::Regular);
-        let lines = |t: &str| (t.len() as isize * 13 / 2 / columns + 1) * lh + 6;
-        let heading = lh + 8;
-        let end = all.len() - self.log_scroll.min(all.len().saturating_sub(1));
-        let mut start = end;
-        let mut room = bottom - top - heading;
-        while start > 0 {
-            let c = &all[start - 1];
-            let new = start == end || all[start].season != c.season || all[start].year != c.year;
-            let need = lines(&c.text) + if new { heading } else { 0 };
-            if need > room {
-                break;
-            }
-            room -= need;
-            start -= 1;
-        }
-        let mut y = top;
-        let mut last = None;
-        for c in all.iter().skip(start.min(end.saturating_sub(1))).take(end - start.min(end.saturating_sub(1))) {
-            if last != Some((c.year, c.season)) {
-                last = Some((c.year, c.season));
-                y = s.para(y + 4, bottom, GlyphStyle::Bold, &format!("{}, year {}", c.season.name(), c.year)) + 2;
-            }
-            y = s.para(y, bottom, GlyphStyle::Regular, &c.text) + 4;
-        }
-        if all.is_empty() {
-            y = s.para(y, bottom, GlyphStyle::Regular, "Nothing has been written down yet.");
-        }
-        if self.log_scroll == 0 {
-            self.draw_legends(y + 10, bottom, 0);
-        }
-        self.more_above = start > 0;
     }
 
     fn draw_map(&mut self) {
@@ -1097,7 +1043,8 @@ impl App {
             };
         }
         if let Some(g) = w.grave_at(i) {
-            return format!("Here lies {}. {}", g.name(), g.line);
+            let of = w.ruin().filter(|r| r.graves.iter().any(|o| o.name == g.name)).map_or(String::new(), |r| format!(" of {}", r.name));
+            return format!("Here lies {}{of}. {}", g.name(), g.line);
         }
         if i == GATE && w.trader.is_some() {
             return format!("{} the trader · X talk", w.trader_name());
@@ -1357,7 +1304,7 @@ impl App {
             ("I", "the stores, and what can be made"),
             ("S and W", "smelt or brew once more"),
             ("X", "trade, when somebody is at the gate"),
-            ("L", "the story so far, and the news"),
+            ("L", "the book so far, news, old fortresses"),
             ("A", "art: carvings, songs, things with a name"),
             ("T", "answer whoever is waiting"),
             ("Space", "stop time, or let it run"),

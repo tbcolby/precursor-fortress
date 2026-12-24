@@ -168,9 +168,11 @@ pub enum What {
     Carved,
     /// Only on carvings: the day `who` came.
     Came,
+    /// Since 0.9: stood in what is left of an old fortress.
+    Ruin,
 }
 
-const WHATS: [What; 30] = [
+const WHATS: [What; 31] = [
     What::FirstDown,
     What::Bitten,
     What::SawBite,
@@ -201,6 +203,7 @@ const WHATS: [What; 30] = [
     What::Sang,
     What::Carved,
     What::Came,
+    What::Ruin,
 ];
 
 /// In a save it is six small numbers.
@@ -262,6 +265,7 @@ impl What {
             What::FirstDown => 3,
             What::Bedside => 4,
             What::Cave | What::Gem | What::Feast | What::Made => 5,
+            What::Ruin => 7,
             What::Friends | What::Cared | What::NamedAnimal => 6,
             What::Mended | What::Overcame => 8,
         }
@@ -590,6 +594,7 @@ impl World {
 
     pub(crate) fn remember(&mut self, i: usize, what: What, who: u8, n: u8) {
         let new = Memory { what, who, n, year: self.year, season: self.season, fresh: 40 };
+        self.note_for_the_book(self.dwarves[i].name, new);
         let m = &mut self.dwarves[i].mind.memories;
         // The same thing again is the same memory.
         if let Some(k) = m.iter().position(|o| o.what == what && o.who == who && (o.n == n || !matches!(what, What::Evening | What::NamedAnimal | What::Cave))) {
@@ -645,6 +650,7 @@ impl World {
             What::Sang => format!("the song about {who}"),
             What::Carved => "how the chisel felt".into(),
             What::Came => format!("the day {who} came"),
+            What::Ruin => format!("the old hall on level {n}"),
             What::Made => "making a trinket of metal and bright stone".into(),
         }
     }
@@ -1187,11 +1193,12 @@ impl World {
     /// A new face among them keeps away from names that are taken.
     pub(crate) fn next_name(&mut self) -> u8 {
         let n = NAMES.len() as u8;
+        let old = |c: u8| self.ruin().is_some_and(|r| r.tells_of(c));
         let mut at = self.arrivals % n;
         let mut pick = self.name_at(at);
         for k in 0..n {
             let c = self.name_at((self.arrivals % n + k) % n);
-            if !self.dwarves.iter().any(|d| d.name() == name_of(c)) && !self.graves.iter().any(|g| name_of(g.name) == name_of(c)) {
+            if !self.dwarves.iter().any(|d| d.name() == name_of(c)) && !self.graves.iter().any(|g| name_of(g.name) == name_of(c)) && !old(c) {
                 pick = c;
                 at = (self.arrivals % n + k) % n;
                 break;

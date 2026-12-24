@@ -174,6 +174,20 @@ pub fn piece(c: &mut Canvas, p: &Piece) {
             person(c, me, 16, 2);
             big(c, &art::FUNGUS, 66, GROUND - 32, 2);
         }
+        What::Ruin => {
+            // Pillars, and a light among them.
+            for x in [4, 34, 64, 92] {
+                light(c, x, 8, x + 9, 10);
+                light(c, x + 2, 11, x + 2, GROUND);
+                light(c, x + 7, 11, x + 7, GROUND);
+                for y in (14..GROUND).step_by(7) {
+                    light(c, x + 4 + y % 2, y, x + 4 + y % 2, y + 3);
+                }
+            }
+            light(c, 0, 4, W - 1, 5);
+            person(c, me, 44, 1);
+            rays(c, (52, 32), 6, 9);
+        }
         What::Gem => {
             person(c, me, 12, 2);
             rays(c, (75, 28), 17, 23);
@@ -292,13 +306,13 @@ mod tests {
     #[test]
     fn no_two_pictures_are_the_same() {
         let mut seen: Vec<Canvas> = Vec::new();
-        for w in 0..30u16 {
+        for w in 0..31u16 {
             let of = Memory::from([w, 3, 1, 2, 1, 40]);
             if !crate::lore::can_be_carved(of.what) {
                 continue;
             }
             let mut c = Canvas::new(W, H);
-            piece(&mut c, &Piece { at: 1, by: 2, year: 2, season: crate::Season::Autumn, of });
+            piece(&mut c, &Piece { at: 1, by: 2, year: 2, season: crate::Season::Autumn, of, old: false });
             assert!(!seen.contains(&c), "{:?}", of.what);
             seen.push(c);
         }

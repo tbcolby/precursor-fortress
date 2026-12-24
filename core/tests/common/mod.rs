@@ -58,7 +58,8 @@ pub fn check(w: &World) {
         assert!(!p.is_song() || w.verses(p).len() >= 2);
         assert!(p.is_song() || w.carving_at(p.at as usize) == Some(k));
     }
-    assert_eq!(w.carvings(), w.how_many(Tile::Carving));
+    let hidden = w.ruin().map_or(0, |r| r.pieces.len());
+    assert_eq!(w.pieces().iter().filter(|p| !p.is_song()).count() + hidden, w.how_many(Tile::Carving));
     for t in w.things() {
         let held = |d: &Dwarf| d.name == t.holder && if t.good == work::Good::Spears { d.spear == Some(t.maker) } else { d.pick == Some(t.maker) };
         assert!(t.gone || t.holder == lore::NOBODY || w.dwarves.iter().any(held), "{t:?}");

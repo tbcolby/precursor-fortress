@@ -1,6 +1,8 @@
 //! Plays a fortress by itself and prints its chronicle and who the people have become: `years SEED YEARS`.
 //! What kind of player it is depends on the seed: careful, generous without a guard, or hard on beggars.
-//! NEWS=1 prints the daily news as well, SAVE=path keeps the fortress, YEARLY=1 sums up each year, TICKS=n stops there.
+//! NEWS=1 prints the daily news as well, SAVE=path keeps the fortress, YEARLY=1 sums up each year, TICKS=n stops there,
+//! OLD=path founds it where the saved fortress stood.
+use fortress_core::history::RUIN;
 use fortress_core::work::Good;
 use fortress_core::{cell, xyz, Job, Season, Tile, World, LEVEL, LEVELS};
 
@@ -69,6 +71,11 @@ fn play(w: &mut World, kind: u32) {
             let free = (0..LEVEL).find(|&i| w.tile(i) == Tile::Wall && i > 7 * 40 && w.tile(i - 40) == Tile::Floor && !w.is_carve_order(i));
             free.map(|i| w.order_carving(i));
         }
+        // The old hall, once the stairs have got there.
+        if let Some(at) = w.ruin().filter(|r| !r.found && w.deepest() >= RUIN && t % 400 == 0).map(|r| r.at as usize) {
+            let (x, y, _) = xyz(at);
+            w.order_block((x + 5, y + 6), (22, 26), RUIN);
+        }
         if w.marked_count() < 8 {
             let z = (0..LEVELS).rev().find(|&z| z <= w.deepest()).unwrap_or(0);
             w.order_stairs(cell(20 + z % 2, 26, z));
@@ -103,7 +110,8 @@ fn main() {
     let mut a = std::env::args().skip(1).map(|a| a.parse::<u32>().expect("a number"));
     let (seed, years) = (a.next().unwrap_or(5), a.next().unwrap_or(4));
     let set = |n: &str| std::env::var(n).is_ok();
-    let mut w = World::new(seed);
+    let old = std::env::var("OLD").ok().map(|p| World::from_bytes(std::fs::read(p).unwrap()).unwrap().book());
+    let mut w = World::over(seed, old.and_then(|b| b.ruin()));
     let stop = std::env::var("TICKS").ok().and_then(|t| t.parse().ok()).unwrap_or(u32::MAX);
     let mut book: Vec<String> = w.chapters().iter().map(|c| format!("{} {}: {}", c.season.name(), c.year, c.text)).collect();
     while (w.year as u32) <= years && !w.is_over() && w.tick < stop {

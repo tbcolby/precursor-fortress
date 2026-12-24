@@ -37,6 +37,9 @@ pub struct Piece {
     pub season: Season,
     /// What it shows, from the memory of whoever made it. A song is about `of.who`.
     pub of: Memory,
+    /// It was there before the fortress: from an old one.
+    #[serde(default)]
+    pub old: bool,
 }
 
 impl Piece {
@@ -86,6 +89,11 @@ pub struct Thing {
     /// Who has it. Nobody: it lies somewhere until somebody takes it from the stores.
     pub holder: u8,
     pub gone: bool,
+    /// The old fortress it comes from, and how many of its deeds were done there.
+    #[serde(default)]
+    pub home: String,
+    #[serde(default)]
+    pub old: u8,
     pub deeds: Vec<Deed>,
 }
 
@@ -99,6 +107,14 @@ const THINGS: [&str; 24] = [
 impl Thing {
     pub fn name(&self) -> &'static str { THINGS[self.name as usize % THINGS.len()] }
     pub fn kind(&self) -> &'static str { if self.good == Good::Spears { "spear" } else { "pick" } }
+
+    /// The first deed and the latest stay.
+    fn forget_one(&mut self) {
+        self.deeds.remove(1);
+        if self.old > 1 {
+            self.old -= 1;
+        }
+    }
 }
 
 /// What is known about somebody who died, for the songs.
@@ -138,7 +154,7 @@ pub fn words(n: u32) -> String {
     }
 }
 
-fn capital(s: &str) -> String {
+pub(crate) fn capital(s: &str) -> String {
     let mut c = s.chars();
     c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
 }
@@ -210,7 +226,7 @@ impl World {
 
     pub fn things(&self) -> &[Thing] { &self.things }
 
-    pub fn carvings(&self) -> usize { self.pieces.iter().filter(|p| !p.is_song()).count() }
+    pub fn carvings(&self) -> usize { self.pieces.iter().filter(|p| !p.is_song() && !p.old).count() }
 
     pub fn carving_at(&self, i: usize) -> Option<usize> { self.pieces.iter().position(|p| p.at as usize == i) }
 
@@ -239,7 +255,7 @@ impl World {
     fn motif(&self, i: usize) -> Memory {
         let d = &self.dwarves[i];
         let same = |m: &Memory, p: &Piece| (p.of.what, p.of.n) == (m.what, m.n) && (p.of.who == m.who || !m.what.about_two());
-        let walls = || self.pieces.iter().filter(|p| !p.is_song());
+        let walls = || self.pieces.iter().filter(|p| !p.is_song() && !p.old);
         let there = |m: &Memory| walls().any(|p| same(m, p) && (p.by == d.name || !m.what.about_two()));
         let often = |m: &Memory| walls().filter(|p| p.of.what == m.what).count() as i32;
         let best = d.mind.memories.iter().filter(|m| can_be_carved(m.what) && !there(m)).max_by_key(|m| (m.what.weight().abs() - 2 * often(m), m.year));
@@ -284,7 +300,7 @@ impl World {
         self.to_carve.retain(|o| *o as usize != c);
         self.put(c, Tile::Carving);
         let (by, n) = (self.dwarves[i].name, self.dwarves[i].name());
-        self.pieces.push(Piece { at: c as u16, by, year: self.year, season: self.season, of });
+        self.pieces.push(Piece { at: c as u16, by, year: self.year, season: self.season, of, old: false });
         if !asked {
             self.quiet_art = QUIET;
         }
@@ -323,6 +339,7 @@ impl World {
             What::Gem => format!("the bright stone {by} found on level {n}"),
             What::Overcame => format!("{by}, not afraid of {} any more", crate::mind::Fear::ALL[n as usize % 4].text()),
             What::Hungry => "an empty bowl".into(),
+            What::Ruin => format!("the old hall, as {by} first saw it"),
             What::Froze => format!("{by} freezing, and no fire near"),
             What::NewFear => format!("the fear {by} learned on level {n}"),
             What::Fought => format!("{by} {}", self.memory_text(&p.of)),
@@ -362,7 +379,7 @@ impl World {
                 self.pieces.remove(k);
             }
             let by = self.dwarves[i].name;
-            self.pieces.push(Piece { at: NOWHERE, by, year: self.year, season: self.season, of });
+            self.pieces.push(Piece { at: NOWHERE, by, year: self.year, season: self.season, of, old: false });
             (i, of.who, by)
         } else {
             let songs: Vec<(u8, u8)> = self.pieces.iter().filter(|p| p.is_song()).map(|p| (p.of.who, p.by)).collect();
@@ -411,7 +428,7 @@ impl World {
             if !t.deeds.contains(&deed) {
                 // The first and the latest stay.
                 if t.deeds.len() >= MAX_DEEDS {
-                    t.deeds.remove(1);
+                    t.forget_one();
                 }
                 t.deeds.push(deed);
             }
@@ -429,7 +446,7 @@ impl World {
         };
         let first = self.below(many) as u8;
         let Some(name) = (0..many as u8).map(|k| from + (first + k) % many as u8).find(|k| !self.things.iter().any(|t| t.name == *k)) else { return };
-        let t = Thing { good, name, maker, holder: who, gone: false, deeds: vec![deed] };
+        let t = Thing { good, name, maker, holder: who, gone: false, home: String::new(), old: 0, deeds: vec![deed] };
         let (called, kind) = (t.name(), t.kind());
         self.things.push(t);
         let n = name_of(who);
@@ -455,7 +472,7 @@ impl World {
         // Whoever had it last, that is.
         let before = t.deeds.last().map_or(NOBODY, |d| d.who);
         if t.deeds.len() >= MAX_DEEDS {
-            t.deeds.remove(1);
+            t.forget_one();
         }
         t.deeds.push(Deed { what: Did::Taken, who, n: before, year: self.year });
         let (maker, called, kind) = (t.maker, t.name(), t.kind());
@@ -471,7 +488,8 @@ impl World {
             }
             let last = whose.pop().unwrap_or(old);
             let first = if whose.is_empty() { String::new() } else { format!("{}'s and then ", whose.join("'s, ")) };
-            self.write_down(format!("{n} took {called} from the stores, the {kind} that had been {first}{last}'s, and kept it."));
+            let place = self.things.iter().find(|t| t.holder == who && t.good == good && t.deeds.len() == t.old as usize + 1).map_or(String::new(), |t| format!(" in {}", t.home));
+            self.write_down(format!("{n} took {called} from the stores, the {kind} that had been {first}{last}'s{place}, and kept it."));
         }
         maker
     }
@@ -498,7 +516,7 @@ impl World {
             NOBODY => format!("A {}. Nobody knows who made it.", t.kind()),
             m => format!("A {}, made by {}.", t.kind(), name_of(m)),
         };
-        let deeds = t.deeds.iter().map(|d| {
+        let deeds = t.deeds.iter().enumerate().map(|(k, d)| {
             let who = name_of(d.who);
             let what = match d.what {
                 Did::Stood => format!("{who} stood up to {} with it.", if d.n == 0 { "the gleaners" } else { "the slagback" }),
@@ -507,7 +525,8 @@ impl World {
                 Did::Taken => format!("{who} took it up after {}.", name_of(d.n)),
                 Did::Sold => format!("It went away with {}.", self.trader_name()),
             };
-            format!("Year {}: {what}", d.year)
+            let place = if k < t.old as usize { format!("{}, year", t.home) } else { "Year".into() };
+            format!("{place} {}: {what}", d.year)
         });
         let now = match (t.gone, t.holder) {
             (true, _) => None,

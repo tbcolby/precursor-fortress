@@ -1,5 +1,14 @@
 # Changes
 
+## 0.9.0: History
+
+- **The book.** `l` opens the book of your fortress where it is being written. Left and Right turn the pages. Each year has a picture of what somebody will never forget, how many lived there, came and died, and what happened, season by season.
+- **The shelf.** When a fortress falls, or you leave it for another, its whole book is kept. `o` in the book shows the last twenty. Fortresses that ended before this version have a name and a score there, but no book.
+- **Old fortresses found again.** Your next fortress is founded where the last one stood. On level 3 lies what is left of its hall: the last carvings, the graves, and the pick or spear with the longest story, if it had one. Somebody who gets to level 3 knocks on the rock and says where it sounds hollow. Whoever takes the old spear carries it on.
+- The book keeps 100 lines instead of 60. When it is full, a line that was written twice goes first, so that no year ends up empty.
+- Put right: a story you had put off with Backspace came back a second later. Now it waits until you press `t`.
+- A new fortress starts at the normal speed again.
+
 ## 0.8.0: Art and legends
 
 - **Carvings.** Put the cursor on a wall, or on rock beside a floor, press `b` and choose Carving. Somebody goes there in their own time and carves what they remember best. Whoever can't keep something to themselves takes a chisel without being asked. Press `a` on a carving to see the picture: the people in it are the ones who were there.

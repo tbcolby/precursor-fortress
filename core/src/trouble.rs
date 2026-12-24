@@ -266,7 +266,7 @@ impl World {
 
     fn slagback(&mut self) -> bool {
         // Out of a cave that has a way up. A strong door does not count: it can be broken.
-        let deep: Vec<u16> = (LEVEL..CELLS).filter(|&c| matches!(self.tile(c), Tile::Cave | Tile::Road) && self.is_known(c)).map(|c| c as u16).collect();
+        let deep: Vec<u16> = (LEVEL..CELLS).filter(|&c| matches!(self.tile(c), Tile::Cave | Tile::Road) && self.is_known(c) && c / LEVEL != crate::history::RUIN).map(|c| c as u16).collect();
         let far = |w: &World, c: usize| w.dwarves.iter().all(|d| apart(d.at(), c).is_none_or(|n| n > 8));
         let mut at = None;
         for _ in 0..4 {
@@ -463,7 +463,7 @@ impl World {
         let (at, kin, aim) = (self.foes[n].at, self.foes[n].kin, self.foes[n].aim);
         let goals = match (aim, kin) {
             (Aim::Out, Kin::Gleaner) => (0..crate::MAP_W as u16).filter(|c| self.tile(*c as usize) == Tile::Grass).collect(),
-            (Aim::Out, Kin::Slagback) => (LEVEL..CELLS).filter(|&c| matches!(self.tile(c), Tile::Cave | Tile::Road) && self.is_known(c)).map(|c| c as u16).collect(),
+            (Aim::Out, Kin::Slagback) => (LEVEL..CELLS).filter(|&c| matches!(self.tile(c), Tile::Cave | Tile::Road) && self.is_known(c) && c / LEVEL != crate::history::RUIN).map(|c| c as u16).collect(),
             _ => self.wanted(kin),
         };
         if goals.contains(&at) {
@@ -952,6 +952,7 @@ impl World {
         d.hunger = 70;
         let n = d.name();
         self.dwarves.push(d);
+        self.count_year(|y| y.came = y.came.saturating_add(1));
         n
     }
 }

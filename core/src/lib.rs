@@ -4,6 +4,7 @@ pub mod art;
 pub mod canvas;
 pub mod deep;
 pub mod draw;
+pub mod history;
 pub mod life;
 pub mod lore;
 pub mod mind;

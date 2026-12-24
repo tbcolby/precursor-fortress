@@ -135,7 +135,7 @@ fn kept(old: &serde_json::Value, new: &serde_json::Value, path: &str) {
 
 #[test]
 fn a_fortress_since_0_4_opens_exactly_as_it_was() {
-    let all = ["0.4.0/people", "0.4.0/deep", "0.4.0/grave", "0.5.0/work", "0.5.0/stores", "0.6.0/trader", "0.6.0/winter", "0.7.0/gate", "0.7.0/fight", "0.8.0/art", "0.8.0/spear"];
+    let all = ["0.4.0/people", "0.4.0/deep", "0.4.0/grave", "0.5.0/work", "0.5.0/stores", "0.6.0/trader", "0.6.0/winter", "0.7.0/gate", "0.7.0/fight", "0.8.0/art", "0.8.0/spear", "0.9.0/hall", "0.9.0/book"];
     for name in all {
         let path = format!("{}/tests/saves/{name}.json", env!("CARGO_MANIFEST_DIR"));
         let old: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
@@ -154,7 +154,7 @@ fn a_fortress_since_0_4_opens_exactly_as_it_was() {
 
 #[test]
 fn what_the_app_has_stored_since_0_8_opens() {
-    for name in ["0.8.0/art", "0.8.0/spear"] {
+    for name in ["0.8.0/art", "0.8.0/spear", "0.9.0/hall", "0.9.0/book"] {
         let path = format!("{}/tests/saves/{name}.bin", env!("CARGO_MANIFEST_DIR"));
         let b = std::fs::read(path).unwrap();
         assert_eq!(World::from_bytes(b.clone()).unwrap(), open(name).1);

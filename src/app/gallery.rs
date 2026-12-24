@@ -3,7 +3,7 @@
 use fortress_core::canvas::Canvas;
 use fortress_core::scene;
 use fortress_core::world::Season;
-use gam::menu::{PixelColor, Point};
+use gam::menu::Point;
 use gam::GlyphStyle;
 use precursor_appkit::keys::Key;
 
@@ -54,6 +54,7 @@ impl App {
         let piece = w.pieces().get(k);
         let title = match piece {
             Some(p) if p.is_song() => upper(&w.piece_text(p)),
+            Some(p) if p.old => "An old carving".to_string(),
             Some(_) => "A carving".to_string(),
             None => w.things()[k - w.pieces().len()].name().to_string(),
         };
@@ -66,12 +67,8 @@ impl App {
             None => scene::thing(&mut c, &w.things()[k - w.pieces().len()]),
         }
         const BIG: isize = 3;
-        let (x0, y0) = ((left - scene::W as isize * BIG) / 2, top + 8);
-        s.frame(Point::new(x0 - 5, y0 - 5), Point::new(x0 + scene::W as isize * BIG + 4, y0 + scene::H as isize * BIG + 4), 2);
-        c.dark(|(a, b, x, y)| {
-            let at = |u: i32, v: i32, less: isize| Point::new(x0 + u as isize * BIG - less, y0 + v as isize * BIG - less);
-            s.fill(at(a, b, 0), at(x + 1, y + 1, 1), PixelColor::Dark)
-        });
+        let y0 = top + 8;
+        self.draw_scene(&c, y0, BIG);
         let mut y = y0 + scene::H as isize * BIG + 14;
         let when = |season: Season, year: u16| format!("{} of year {year}", season.name().to_lowercase());
         match piece {
@@ -82,12 +79,14 @@ impl App {
                 s.para(y + 2, bottom, GlyphStyle::Small, &format!("Made by {} in the {}.", w.piece_by(p), when(p.season, p.year)));
             }
             Some(p) => {
+                // Years are counted from its own founding.
+                let home = w.ruin().filter(|_| p.old).map_or(String::new(), |r| format!(" of {}", r.name));
                 y = s.para(y, bottom, GlyphStyle::Bold, &format!("{}.", upper(&w.piece_text(p)))) + 2;
                 let was = w.piece_when(p);
                 if !was.is_empty() {
-                    y = s.para(y, bottom, GlyphStyle::Regular, &format!("That was in the {}.", when(p.of.season, p.of.year)));
+                    y = s.para(y, bottom, GlyphStyle::Regular, &format!("That was in the {}{home}.", when(p.of.season, p.of.year)));
                 }
-                s.para(y + 4, bottom, GlyphStyle::Regular, &format!("{} carved it in the {}.", w.piece_by(p), when(p.season, p.year)));
+                s.para(y + 4, bottom, GlyphStyle::Regular, &format!("{} carved it in the {}{home}.", w.piece_by(p), when(p.season, p.year)));
             }
             None => {
                 for line in w.thing_text(&w.things()[k - w.pieces().len()]) {

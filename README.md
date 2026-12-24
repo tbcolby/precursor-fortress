@@ -1,6 +1,6 @@
 # precursor-fortress
 
-A small fortress-building management sim for [Precursor](https://precursor.dev), inspired by Dwarf Fortress (it is not DF and borrows nothing from it). Seven dwarves who like, fear and remember things, a starter fortress with a name of its own, eleven levels of rock below it that nobody has seen, twenty goals, a trader, visitors who mean well or not, twelve stories that ask you to decide something, and a chronicle that writes it all down.
+A small fortress-building management sim for [Precursor](https://precursor.dev), inspired by Dwarf Fortress (it is not DF and borrows nothing from it). Seven dwarves who like, fear and remember things, a starter fortress with a name of its own, eleven levels of rock below it that nobody has seen, twenty goals, a trader, visitors who mean well or not, twelve stories that ask you to decide something, and a book that writes it all down, and lies under your next fortress.
 
 ## How it plays
 
@@ -37,7 +37,8 @@ A small fortress-building management sim for [Precursor](https://precursor.dev),
 - **Things with a name**: a pick gets one when it opens a cave, a spear when whoever struck the most blows in a fight that was won carries it, eight at most. When their owner dies they lie there like anything else, and the next who takes a pick or a spear from the stores takes that one first. It can be sold.
 - Who comes to a fortress, and in which order, is picked from 72 names by its seed. Fortresses from before 0.8 keep the old order.
 - Whoever dies gets a grave on the nearest free floor. It can be walked over, not built on.
-- The chronicle (`l`) keeps the founding, the stories, goals, newcomers and deaths by year and season, 60 lines at most. A dwarf's page says what they have dug and felled and what they are known for, and so does their line in the chronicle when they die. A fortress that falls or is abandoned joins the legends under the chronicle (the last 20).
+- **The book** (`l`) keeps the founding, the stories, goals, newcomers and deaths by year and season, 100 lines at most; when it is full, lines written twice go first. Each year opens with its numbers and a picture of the memory that weighed most in it. A dwarf's page says what they have dug and felled and what they are known for, and so does their line in the book when they die.
+- **Old fortresses**: when a fortress falls or is abandoned its book goes on the shelf (the last 20). The next one is founded over it. On level 3 is its hall, with its last four carvings and graves, and the named pick or spear that has been through the most hands, if there is one. All of that is copied into the new fortress when it is founded, so the game stays the same for the same seed and the same old book. A fortress that ended in its first year with little to tell leaves nothing; then the one before it is taken.
 - The surface follows the seasons: flowers, leaves on the ground, snow. If the cat may stay it walks about on the map, and everybody is a little happier.
 - Resources never exceed 99,999; all stats and skills are clamped.
 - One tick is a second of real time **while the app is in front**; `f` makes it 4 or 12 ticks a second. A day is 10 ticks, a year 120 days. Reading the help and talking to somebody at the gate stop the clock. Nothing runs, and no time is made up, while another app has focus.
@@ -46,7 +47,7 @@ A small fortress-building management sim for [Precursor](https://precursor.dev),
 
 | Screen | Keys |
 |---|---|
-| Map | Arrows move the cursor; `,` and `.` (or F2 and F3) one level up or down; `m` or Enter mark/unmark dig; `r` mark a block; `g` stairs down; `b` build; `d` dwarves; `c` go to the next dwarf; `l` chronicle; `a` carvings, songs and things with a name; `t` the story that is waiting; `o` orders; `i` stores; `x` trade; `s` smelt once more; `w` brew once more; Space pause; `f` speed; `n` twice to start over; `?` or F1 help; Backspace or F4 leave |
+| Map | Arrows move the cursor; `,` and `.` (or F2 and F3) one level up or down; `m` or Enter mark/unmark dig; `r` mark a block; `g` stairs down; `b` build; `d` dwarves; `c` go to the next dwarf; `l` book; `a` carvings, songs and things with a name; `t` the story that is waiting; `o` orders; `i` stores; `x` trade; `s` smelt once more; `w` brew once more; Space pause; `f` speed; `n` twice to start over; `?` or F1 help; Backspace or F4 leave |
 | Block | Arrows to the other corner, Enter or `r` mark all of it (or call it off if all is marked), Backspace never mind |
 | Dwarves | Up/Down pick, `1` to `8` give a job, Enter detail, `c` show on the map, Backspace or F4 back |
 | Dwarf detail | Up/Down next dwarf; `1` idle, `2` mining, `3` farming, `4` woodcutting, `5` making, `6` carrying, `7` anything, `8` guarding; Backspace or F4 back |
@@ -57,7 +58,9 @@ A small fortress-building management sim for [Precursor](https://precursor.dev),
 | Gate | `1` give all, `2` half, `3` nothing, or Up/Down and Enter; Backspace later, `t` opens it again |
 | Trade | Up/Down pick, Left give, Right take, Enter shake hands, `n` more of it next year, Backspace or F4 back |
 | Story | Up/Down pick, Enter choose, `1` or `2` choose at once, Backspace or F4 later |
-| Chronicle, daily news | Up/Down scroll, `l` switches between the two, Backspace or F4 back |
+| Book | Left/Right turn the page, `l` daily news, `o` old fortresses, Backspace or F4 back |
+| Daily news | Up/Down scroll, `l` the book, Backspace or F4 back |
+| Old fortresses | Up/Down pick, Enter read, `l` this one's book, Backspace or F4 back |
 | Help | Right and Left between keys, what the pictures are and how to last, Enter or Backspace to the map |
 | Fortress fallen | Enter new fortress, `l` its story, Backspace or F4 leave |
 
@@ -65,7 +68,7 @@ The menu key (centre of the D-pad) is consumed by Xous and never reaches the app
 
 ## Storage
 
-PDDB dictionary `fortress`, key `fortress`: one versioned JSON text, packed to 6 to 20 KB by `core/src/pack.rs` (map, what has been seen, orders, dwarves, resources, calendar, messages, chronicle, RNG state). It is saved when the app leaves or goes to the background, every 600 ticks (10 minutes at normal speed) of play, and when the fortress falls; only if something changed. Data that can't be read or is from a newer version is never overwritten (the game then runs unsaved), and a basis change doesn't replace a game with unsaved progress. Maps are validated on load, so a damaged save is rejected rather than trusted; damaged parts of the story are left out and the fortress still opens. Key `legends` holds the fortresses of old, written when one ends. Every fortress saved since the first version opens: 0.2's hill is kept to the last cell, and what is under it is made from the fortress's name, so it is the same each time. Fortresses from before 0.2 also get a name and start their chronicle from that day.
+PDDB dictionary `fortress`, key `fortress`: one versioned JSON text, packed to 6 to 20 KB by `core/src/pack.rs` (map, what has been seen, orders, dwarves, resources, calendar, messages, chronicle, RNG state). It is saved when the app leaves or goes to the background, every 600 ticks (10 minutes at normal speed) of play, and when the fortress falls; only if something changed. Data that can't be read or is from a newer version is never overwritten (the game then runs unsaved), and a basis change doesn't replace a game with unsaved progress. Maps are validated on load, so a damaged save is rejected rather than trusted; damaged parts of the story are left out and the fortress still opens. Key `legends` holds the names of the fortresses of old, and `book1`, `book2` and so on their books (about 5 KB each), written when one ends. Every fortress saved since the first version opens: 0.2's hill is kept to the last cell, and what is under it is made from the fortress's name, so it is the same each time. Fortresses from before 0.2 also get a name and start their chronicle from that day.
 
 ## Limitations
 
@@ -97,6 +100,7 @@ core/src/work.rs      goods, carrying, workshops, what comes first
 core/src/mind.rs      likes, fears, bonds, memories, free time, graves
 core/src/lore.rs      carvings, songs, picks and spears with a name
 core/src/scene.rs     the big pictures of them
+core/src/history.rs   the book, the shelf's books, the old hall
 core/src/pack.rs      saves made small
 core/src/tale.rs      the twelve stories, their pictures and what comes of them
 core/src/canvas.rs    a one-bit picture in memory
@@ -108,6 +112,7 @@ src/main.rs, app.rs   GAM registration, key mapping, screens, saving
 src/app/plan.rs       the pages about work and stores
 src/app/trade.rs      the page with the trader
 src/app/gate.rs       the page with whoever is at the gate
+src/app/book.rs       the book and the shelf
 src/app/gallery.rs    the page with a carving, a song or a thing with a name
 ```
 

@@ -1,3 +1,4 @@
+use fortress_core::world::MAX_CHAPTERS;
 use fortress_core::work::Good;
 use fortress_core::world::{gain, spend, Dwarf, SAVE_VERSION, STAT_MAX};
 use fortress_core::*;
@@ -788,11 +789,12 @@ fn a_fortress_from_before_the_stories_still_opens() {
 #[test]
 fn the_chronicle_keeps_the_founding() {
     let mut w = World::new(8);
-    for _ in 0..90 {
+    for _ in 0..150 {
         until_tale(&mut w);
         w.answer(1);
     }
-    assert_eq!(w.chapters().len(), 60);
+    // Full, or nearly: what is written twice goes first.
+    assert!((60..=MAX_CHAPTERS).contains(&w.chapters().len()));
     assert!(w.chapters()[0].text.contains(&w.name()));
-    assert!(serde_json::to_string(&w.to_saved()).unwrap().len() < 24_000);
+    assert!(serde_json::to_string(&w.to_saved()).unwrap().len() < 28_000);
 }
