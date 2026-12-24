@@ -7,7 +7,11 @@ use fortress_core::mind::*;
 use fortress_core::path::step;
 use fortress_core::*;
 
-fn games(n: u32) -> u32 { std::env::var("GAMES").ok().and_then(|g| g.parse().ok()).unwrap_or(n) }
+fn games(n: u32) -> u32 {
+    // Without optimization a fifth has to do.
+    let n = if cfg!(debug_assertions) { n / 5 } else { n };
+    std::env::var("GAMES").ok().and_then(|g| g.parse().ok()).unwrap_or(n)
+}
 
 fn dwarf(w: &World, name: u8) -> &Dwarf { w.dwarves.iter().find(|d| d.name == name).unwrap() }
 

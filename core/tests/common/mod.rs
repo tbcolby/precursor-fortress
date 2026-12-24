@@ -49,9 +49,12 @@ pub fn check(w: &World) {
         let down = w.is_stairs_order(o as usize) && matches!(t, Tile::Floor | Tile::Cave | Tile::Stairs | Tile::Road);
         assert!(t.diggable() || down, "an order to dig {t:?}");
     }
+    let mut n = [0; Tile::ALL.len()];
+    for i in 0..CELLS {
+        n[w.tile(i) as usize] += 1;
+    }
     for t in Tile::ALL {
-        let n = (0..CELLS).filter(|&i| w.tile(i) == t).count();
-        assert_eq!(n, w.how_many(t), "{t:?}");
+        assert_eq!(n[t as usize], w.how_many(t), "{t:?}");
     }
 }
 
