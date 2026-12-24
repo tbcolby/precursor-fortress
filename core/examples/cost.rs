@@ -72,6 +72,7 @@ fn main() {
         c.dark(|_| n += 1);
     });
     println!("{n} rectangles, {} levels seen, {} dwarves", w.deepest() + 1, w.dwarves.len());
+    w.tidy();
     let text = peak("saving", || serde_json::to_vec(&w.to_saved()).unwrap());
     println!("the save is {} bytes", text.len());
     if let Some(to) = std::env::args().nth(1) {

@@ -5,6 +5,7 @@ pub mod canvas;
 pub mod deep;
 pub mod draw;
 pub mod life;
+pub mod mind;
 pub mod path;
 pub mod tale;
 pub mod tile;

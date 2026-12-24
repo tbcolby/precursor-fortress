@@ -632,7 +632,7 @@ fn a_miner_walks_a_tile_a_tick_and_says_what_it_is_doing() {
     for _ in 0..8 {
         w.step();
     }
-    assert_eq!((w.dwarves[0].y, w.dwarves[0].doing()), (19, "Walking to the dig"));
+    assert_eq!((w.dwarves[0].y, w.dwarves[0].doing().as_str()), (19, "Walking to the dig"));
     for _ in 0..4 {
         w.step();
     }

@@ -72,10 +72,13 @@ pub struct Creature {
     /// Turns until it takes an interest again.
     #[serde(default)]
     pub calm: u8,
+    /// Its name, if somebody gave it one: 1 and up, a place in [`PETS`](crate::mind::PETS).
+    #[serde(default)]
+    pub pet: u8,
 }
 
 impl Creature {
-    pub fn new(kind: Kind, at: usize) -> Self { Self { kind, at: at as u16, calm: 0 } }
+    pub fn new(kind: Kind, at: usize) -> Self { Self { kind, at: at as u16, calm: 0, pet: 0 } }
 }
 
 /// Water standing where it doesn't belong.
@@ -189,6 +192,7 @@ impl World {
         if self.first(crate::world::Found::Bitten) {
             self.write_down(format!("Something with a hooked jaw came out of the dark on level {z} and bit {name}. It has a name now: hookjaw."));
         }
+        self.witness_bite(i, z as u8);
     }
 
     // ---- water ----
@@ -199,6 +203,7 @@ impl World {
     pub(crate) fn let_water_in(&mut self, at: usize) {
         self.flood = (10 + self.below(16) as u8).min(MAX_WET as u8);
         self.wet_one(at);
+        self.witness_flood(at);
     }
 
     fn wet_one(&mut self, at: usize) {

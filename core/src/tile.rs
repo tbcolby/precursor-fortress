@@ -29,10 +29,12 @@ pub enum Tile {
     Fungus,
     /// Paving, far down.
     Road,
+    /// Where somebody lies, since 0.4.
+    Grave,
 }
 
 impl Tile {
-    pub const ALL: [Tile; 20] = [
+    pub const ALL: [Tile; 21] = [
         Tile::Grass,
         Tile::Wall,
         Tile::Floor,
@@ -53,6 +55,7 @@ impl Tile {
         Tile::Cave,
         Tile::Fungus,
         Tile::Road,
+        Tile::Grave,
     ];
 
     /// One distinct character per tile; also the save encoding.
@@ -78,6 +81,7 @@ impl Tile {
             Tile::Cave => ':',
             Tile::Fungus => 'f',
             Tile::Road => '_',
+            Tile::Grave => 'n',
         }
     }
 
@@ -105,6 +109,7 @@ impl Tile {
             Tile::Cave => "Cave floor",
             Tile::Fungus => "Giant mushroom",
             Tile::Road => "Old road",
+            Tile::Grave => "Grave",
         }
     }
 
@@ -121,6 +126,7 @@ impl Tile {
                 | Tile::Stairs
                 | Tile::Cave
                 | Tile::Road
+                | Tile::Grave
         )
     }
 

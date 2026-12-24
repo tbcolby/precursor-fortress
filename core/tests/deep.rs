@@ -230,16 +230,18 @@ fn a_hookjaw_hurts_but_never_kills_and_people_run() {
     for seed in 0..12 {
         let mut w = go_down(seed, 8);
         w.order_block((14, 20), (26, 28), 8);
-        let mut ran = false;
+        let (mut ran, mut scared) = (false, false);
         for _ in 0..4_000 {
             w.resources.food = 500;
             w.step();
             ran |= w.dwarves.iter().any(|d| d.doing() == "Running away");
+            scared |= w.dwarves.iter().any(|d| d.mind.memories.iter().any(|m| m.what == mind::What::Frightened));
             assert_eq!(w.dwarves.len(), 7);
             assert!(w.dwarves.iter().all(|d| d.health >= 25));
         }
-        assert_eq!(ran, w.has_found(Found::Bitten), "seed {seed}");
-        bitten += ran as u32;
+        // Some run before they are bitten.
+        assert!(ran == w.has_found(Found::Bitten) || (ran && scared), "seed {seed}");
+        bitten += w.has_found(Found::Bitten) as u32;
     }
     assert!(bitten >= 4, "{bitten}");
 }

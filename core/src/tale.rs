@@ -1,6 +1,8 @@
 //! Small stories that ask something of you. Each one comes once before any comes twice.
 
+use crate::mind::{Fear, Like, What, Why};
 use crate::world::{gain, spend, World, STAT_MAX};
+use crate::{Dwarf, Job, Season, Tile};
 use serde::{Deserialize, Serialize};
 
 /// A story waiting for an answer.
@@ -55,8 +57,8 @@ pub const TALES: [Tale; COUNT] = [
         icon: [0x0000, 0x0000, 0x1FE0, 0x1FFC, 0x1026, 0x1522, 0x1522, 0x1522, 0x1526, 0x153C, 0x1520, 0x1020, 0x1FE0, 0x1FE0, 0x0000, 0xFFFF],
     },
     Tale {
-        title: "Water on the stairs",
-        text: "The pond has found a way in. It drips on the stairs, then it runs. {a} says stone would hold it, if it is quick.",
+        title: "Water in the hall",
+        text: "The pond has found a way in. It drips in the hall, then it runs. {a} says stone would hold it, if it is quick.",
         choices: ["Build it off (8 stone)", "Move the food instead"],
         icon: [0x0100, 0x0100, 0x0280, 0x0280, 0x0440, 0x0820, 0x0820, 0x1010, 0x1210, 0x1410, 0x0820, 0x07C0, 0x0000, 0x638C, 0x9C73, 0x0000],
     },
@@ -68,7 +70,7 @@ pub const TALES: [Tale; COUNT] = [
     },
     Tale {
         title: "The chair",
-        text: "{a} and {b} both say the chair by the fire is theirs. They have not spoken for three days, and it is getting loud.",
+        text: "{a} and {b} both say the chair by the fire is theirs. Neither of them will sit anywhere else, and it is getting loud.",
         choices: ["It is {a}'s", "It is {b}'s"],
         icon: [0x1800, 0x1800, 0x1800, 0x1800, 0x1800, 0x1800, 0x1800, 0x1FF8, 0x1FF8, 0x1FF8, 0x1818, 0x1818, 0x1818, 0x1818, 0x1818, 0x1818],
     },
@@ -105,6 +107,56 @@ impl Tale {
 
 /// What came of it: the line for the chronicle, and what the first dwarf is known for from now on.
 type Outcome = (String, &'static str);
+
+/// Whether it could happen here and now.
+pub(crate) fn fits(w: &World, id: u8) -> bool {
+    let now = match id {
+        // The cat comes once.
+        3 => w.cat.is_none(),
+        4 => matches!(w.season, Season::Autumn | Season::Winter),
+        5 => w.get(3, 3) == Tile::Water,
+        7 => w.how_many(Tile::Chair) > 0,
+        9 => w.how_many(Tile::Crop) > 0,
+        10 => w.how_many(Tile::Barrel) > 0,
+        _ => true,
+    };
+    let (a, b) = cast(w, id);
+    now && a != b
+}
+
+/// Who it happens to: the one it suits best, by name.
+pub(crate) fn cast(w: &World, id: u8) -> (u8, u8) {
+    // Depends on the day and not on the dice, so that asking twice gives the same answer.
+    let luck = |n: u8| (n as u32 + 1).wrapping_mul(w.tick / 10 + 7).wrapping_mul(0x9E37_79B1) >> 28;
+    let best = |f: &dyn Fn(&Dwarf) -> i32, not: Option<u8>| {
+        w.dwarves.iter().filter(|d| Some(d.name) != not).max_by_key(|d| f(d) * 16 + luck(d.name) as i32).map_or(0, |d| d.name)
+    };
+    let animals = |d: &Dwarf| d.mind.likes(Like::Animals) as i32 - (d.mind.fear == Some(Fear::Animals)) as i32;
+    match id {
+        1 | 6 => {
+            let a = best(&|d| (d.dug > 0) as i32 + (d.job == Job::Mining) as i32, None);
+            (a, best(&|_| 0, Some(a)))
+        }
+        3 | 9 => {
+            let a = best(&animals, None);
+            (a, best(&|_| 0, Some(a)))
+        }
+        // The two who get on worst.
+        7 => {
+            let pairs = w.dwarves.iter().enumerate().flat_map(|(k, a)| w.dwarves[..k].iter().map(move |b| (b.name, a.name)));
+            pairs.min_by_key(|p| w.warmth(p.0, p.1) as i32 * 16 + luck(p.0 ^ p.1.rotate_left(3)) as i32).unwrap_or((0, 0))
+        }
+        // Somebody who likes a full table.
+        4 => {
+            let a = best(&|d| d.mind.likes(Like::Company) as i32, None);
+            (a, best(&|d| w.warmth(a, d.name) as i32, Some(a)))
+        }
+        _ => {
+            let a = best(&|_| 0, None);
+            (a, best(&|_| 0, Some(a)))
+        }
+    }
+}
 
 /// Whether the stores can pay for choice 0 or 1.
 pub(crate) fn affordable(w: &World, id: u8, choice: usize) -> bool {
@@ -175,16 +227,20 @@ pub(crate) fn answer(w: &mut World, p: Pending, choice: usize) -> Outcome {
             r.food -= 12;
             r.drinks -= 6;
             everyone(w, 25);
+            for i in 0..w.dwarves.len() {
+                w.remember(i, What::Feast, 0, 0);
+            }
+            w.warm(p.who, p.other, 25, Why::Feast, 0);
             (format!("A feast was held. {a} danced on the table, {b} under it."), "dancing on the table")
         }
         (4, _) => ("The big table cloth was put away again.".into(), ""),
         (5, true) if spend(&mut r.stone, 8) => {
             one(w, p.who, 10);
-            (format!("Water came down the stairs. {a} held it back with eight stones and a good many words."), "stopping the flood")
+            (format!("Water came into the hall. {a} held it back with eight stones and a good many words."), "stopping the flood")
         }
         (5, _) => {
             r.food = r.food.saturating_sub(10);
-            ("Water came down the stairs and took ten meals with it.".into(), "")
+            ("Water came into the hall and took ten meals with it.".into(), "")
         }
         (6, true) => {
             let about = w.carving_subject();
@@ -203,6 +259,8 @@ pub(crate) fn answer(w: &mut World, p: Pending, choice: usize) -> Outcome {
             let (win, lose, wn, ln) = if yes { (p.who, p.other, &a, &b) } else { (p.other, p.who, &b, &a) };
             one(w, win, 15);
             one(w, lose, -15);
+            w.remember_by_name(lose, What::Chair, win, 0);
+            w.warm(win, lose, -45, Why::Chair, 0);
             (format!("The chair by the fire was given to {wn}. {ln} has started to build a better one."), "the quarrel about the chair")
         }
         (8, true) => {
@@ -239,7 +297,7 @@ pub(crate) fn answer(w: &mut World, p: Pending, choice: usize) -> Outcome {
         }
         (10, _) => {
             everyone(w, 8);
-            (format!("{a} planted glowing mushrooms along the stairs. It is never quite dark now."), "the lights on the stairs")
+            (format!("{a} planted glowing mushrooms along the shaft. It is never quite dark now."), "the lights in the shaft")
         }
         (_, true) if luck => {
             gain(&mut r.ore, 5);

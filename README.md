@@ -1,6 +1,6 @@
 # precursor-fortress
 
-A small fortress-building management sim for [Precursor](https://precursor.dev), inspired by Dwarf Fortress (it is not DF and borrows nothing from it). Seven dwarves, a starter fortress with a name of its own, eleven levels of rock below it that nobody has seen, thirteen goals, twelve stories that ask you to decide something, and a chronicle that writes it all down.
+A small fortress-building management sim for [Precursor](https://precursor.dev), inspired by Dwarf Fortress (it is not DF and borrows nothing from it). Seven dwarves who like, fear and remember things, a starter fortress with a name of its own, eleven levels of rock below it that nobody has seen, thirteen goals, twelve stories that ask you to decide something, and a chronicle that writes it all down.
 
 ## How it plays
 
@@ -18,6 +18,11 @@ A small fortress-building management sim for [Precursor](https://precursor.dev),
 - Build on bare floor: bed, table, chair, door, barrel (wood), wall (stone), anvil (metal). Smelt 3 ore into 2 metal (`s`), brew 5 food into 8 drinks (`w`). Every stock and all furniture count toward the score. The build menu can also take down what is under the cursor; nothing is given back.
 - Migrants arrive (about three events in ten, one event every 50 ticks) only if you own more beds than dwarves, up to 12 dwarves. A dwarf with maximum hunger and no food loses health and dies; when the last dwarf dies the fortress falls and you can start a new one.
 - Now and then somebody comes to you with something: three knocks from the other side of the rock, a quarrel about a chair, a star in the grass. Time stops until you choose. Backspace puts it off (`t` opens it again); if you never answer, the second choice happens by itself before the next story. Each of the twelve comes once before any comes twice, the first on day 4 or 5 and then every 12 to 23 days. Some end differently from one fortress to the next.
+- Each dwarf likes two things of eight and may fear one of four. In their own time (after a meal, or when idle) they go where they like to be or to a friend. Fear of the deep makes them take higher work first; fear of water or animals makes them run; each time they face it counts, and in the end it is gone.
+- Bonds run from -100 to 100 between two people and grow from meals, evenings, work and danger shared, all of it in the simulation. From 50 they are friends (three close ones at most), below -40 they don't speak: they quarrel when they meet, and only something that counts mends it, such as sitting with the other when hurt. The first seven bring two friendships and one grudge with them.
+- A dwarf below 75 health lies down until better. A friend who sits with them doubles the healing.
+- Everybody remembers up to seven things, each written down with its season when it happened. They fade as a mood, and the page says what weighs most now.
+- Whoever dies gets a grave on the nearest free floor. It can be walked over, not built on.
 - The chronicle (`l`) keeps the founding, the stories, goals, newcomers and deaths by year and season, 60 lines at most. A dwarf's page says what they have dug and felled and what they are known for, and so does their line in the chronicle when they die. A fortress that falls or is abandoned joins the legends under the chronicle (the last 20).
 - The surface follows the seasons: flowers, leaves on the ground, snow. If the cat may stay it walks about on the map, and everybody is a little happier.
 - Resources never exceed 99,999; all stats and skills are clamped.
@@ -41,7 +46,7 @@ The menu key (centre of the D-pad) is consumed by Xous and never reaches the app
 
 ## Storage
 
-PDDB dictionary `fortress`, key `fortress`: one versioned JSON blob (12 to 35 KB: map, what has been seen, orders, dwarves, resources, calendar, messages, chronicle, RNG state). It is saved when the app leaves or goes to the background, every 600 ticks (10 minutes at normal speed) of play, and when the fortress falls; only if something changed. Data that can't be read or is from a newer version is never overwritten (the game then runs unsaved), and a basis change doesn't replace a game with unsaved progress. Maps are validated on load, so a damaged save is rejected rather than trusted; damaged parts of the story are left out and the fortress still opens. Key `legends` holds the fortresses of old, written when one ends. Every fortress saved since the first version opens: 0.2's hill is kept to the last cell, and what is under it is made from the fortress's name, so it is the same each time. Fortresses from before 0.2 also get a name and start their chronicle from that day.
+PDDB dictionary `fortress`, key `fortress`: one versioned JSON blob (12 to 40 KB: map, what has been seen, orders, dwarves, resources, calendar, messages, chronicle, RNG state). It is saved when the app leaves or goes to the background, every 600 ticks (10 minutes at normal speed) of play, and when the fortress falls; only if something changed. Data that can't be read or is from a newer version is never overwritten (the game then runs unsaved), and a basis change doesn't replace a game with unsaved progress. Maps are validated on load, so a damaged save is rejected rather than trusted; damaged parts of the story are left out and the fortress still opens. Key `legends` holds the fortresses of old, written when one ends. Every fortress saved since the first version opens: 0.2's hill is kept to the last cell, and what is under it is made from the fortress's name, so it is the same each time. Fortresses from before 0.2 also get a name and start their chronicle from that day.
 
 ## Limitations
 
@@ -67,12 +72,13 @@ core/src/world.rs     the hill, dwarves, economy, calendar, orders, save format
 core/src/deep.rs      what is under the hill, made from one number
 core/src/life.rs      animals and water
 core/src/path.rs      finding a way
+core/src/mind.rs      likes, fears, bonds, memories, free time, graves
 core/src/tale.rs      the twelve stories, their pictures and what comes of them
 core/src/canvas.rs    a one-bit picture in memory
 core/src/art.rs       every picture on the map
 core/src/draw.rs      the map, the gauge and the cursor
 core/tests/           random games, old saves, rules
-core/examples/        pictures of the map, memory use
+core/examples/        pictures of the map, memory use, a fortress that plays itself
 src/main.rs, app.rs   GAM registration, key mapping, screens, saving
 ```
 

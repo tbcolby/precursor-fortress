@@ -1,5 +1,18 @@
 # Changes
 
+## 0.4.0: People
+
+- **Everybody is somebody now.** Each dwarf likes two things, most are afraid of one, and there are friends and people who don't speak. Press `d`, pick one and press Enter: a portrait, how they are and why, who matters to them, and what they remember.
+- **They do things because of it.** After a meal, or with no job, they go where they like to be: under the trees, by the water, far down, in a chair, with the animals, to a friend, or somewhere quiet.
+- **Whoever is hurt lies down**, and a friend leaves everything to sit with them. That heals faster. If they have no friend, somebody they don't speak to may come, and that ends it.
+- **Fears are real, and can be overcome.** Somebody who fears the deep takes the work higher up first, goes down when there is no other, and one day it is gone. A bite or a flood can leave a new one.
+- Friends come from meals, work, evenings and danger shared, and the page says which. Grudges come from the chair, the last drink, too few beds. Two who don't speak quarrel when they meet, and now and then a table pays for it.
+- **The dead have graves**, with a line about them. Friends bury them, miss them and visit.
+- Animals that somebody spends time with get a name.
+- Stories go to the people they fit: the cat to whoever likes animals, the chair to the two who get on worst. No goat without crops, no feast in spring.
+- The thirteenth dwarf no longer has the name of the first: 72 names instead of 12. Everybody in an old fortress keeps theirs.
+- Put right: a story could be about somebody who had died.
+
 ## 0.3.0: Down
 
 - **Eleven levels under the hill.** Press `g` on a floor and a miner cuts stairs down. `,` and `.` look one level up or down. Clay, limestone, granite, slate and black rock, each darker than the one above, with veins of ore and now bright stones too.

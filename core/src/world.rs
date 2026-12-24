@@ -9,6 +9,7 @@
 
 use crate::deep;
 use crate::life::{Creature, Kind, Wet, MAX_WET};
+use crate::mind::{self, Bond, Fear, Grave, Mind, Want, What};
 use crate::path::{step, Finder, Vain};
 use crate::tale::{self, Pending, TALES};
 use crate::tile::Tile;
@@ -29,7 +30,8 @@ pub const TICKS_PER_DAY: u32 = 10;
 pub const DAYS_PER_SEASON: u8 = 30;
 pub const MAX_MESSAGES: usize = 50;
 /// 1: a single level (before 0.3).
-pub const SAVE_VERSION: u32 = 2;
+/// 2: levels (0.3). 3: people with a mind of their own (0.4).
+pub const SAVE_VERSION: u32 = 3;
 /// Highest value of any dwarf stat or skill.
 pub const STAT_MAX: u8 = 100;
 pub const SKILL_MAX: u8 = 20;
@@ -75,10 +77,30 @@ pub enum Found {
     Bottom,
 }
 
-pub const NAMES: [&str; 12] =
-    ["Odda", "Brum", "Tilde", "Karv", "Wenna", "Orsk", "Pell", "Runa", "Gorm", "Hesk", "Marl", "Ysolde"];
+pub const NAMES: [&str; 72] = [
+    "Odda", "Brum", "Tilde", "Karv", "Wenna", "Orsk", "Pell", "Runa", "Gorm", "Hesk", "Marl", "Ysolde", // The first twelve since 0.1.
+    "Birk", "Asta", "Tove", "Fenn", "Linnet", "Hob", "Sunni", "Ragna", "Dott", "Ulf", "Maren", "Kettil", "Vigga", "Bram", "Selka", "Joss",
+    "Embla", "Stig", "Nessa", "Torv", "Alma", "Grist", "Pia", "Halvor", "Merle", "Skeld", "Ingrith", "Dunn", "Rosk", "Lotta", "Corbin", "Thyra",
+    "Wick", "Frida", "Osk", "Belda", "Jorun", "Knut", "Hilde", "Morrow", "Sten", "Varda", "Eddo", "Kaia", "Rolf", "Signe", "Tamsin", "Gant",
+    "Nora", "Ebbe", "Yrsa", "Holm", "Petra", "Lund", "Greta", "Ansel", "Mirre", "Bodil", "Oskar", "Vesla",
+];
 
-pub(crate) fn name_of(i: u8) -> &'static str { NAMES[i as usize % NAMES.len()] }
+/// Before 0.4 the thirteenth dwarf was called like the first. Whoever came with such a number keeps
+/// the name they went by, from this number on.
+const OLD_NAMES: u8 = 200;
+
+pub(crate) fn name_of(i: u8) -> &'static str {
+    match i.checked_sub(OLD_NAMES) {
+        Some(k) => NAMES[k as usize % 12],
+        None => NAMES[i as usize % NAMES.len()],
+    }
+}
+
+/// The number that decides what they look like, which was their number before 0.4.
+pub(crate) fn looks_of(i: u8) -> u8 { if i >= OLD_NAMES { i - OLD_NAMES + 12 } else { i } }
+
+/// The new number for a dwarf from before 0.4.
+fn renamed(i: u8) -> u8 { if i < 12 { i } else { OLD_NAMES + (i - 12) % 48 } }
 
 /// A fortress that is no more.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -149,6 +171,8 @@ pub enum Errand {
     Cut(u16),
     /// Away from something with teeth, for so many turns.
     Flee(u8),
+    /// Their own time, for so many turns once they are there.
+    Free { want: Want, left: u8 },
 }
 
 /// How the current job is going.
@@ -204,6 +228,9 @@ pub struct Dwarf {
     /// The deepest level they have stood on.
     #[serde(default)]
     pub deepest: u8,
+    /// Since 0.4.
+    #[serde(default)]
+    pub mind: Mind,
 }
 
 impl Dwarf {
@@ -212,9 +239,18 @@ impl Dwarf {
     /// The cell they stand on.
     pub fn at(&self) -> usize { cell(self.x as usize, self.y as usize, self.z as usize) }
 
-    pub fn doing(&self) -> &'static str {
+    /// Lies there hurt, and could do with company.
+    pub fn lies_hurt(&self) -> bool { self.route.is_empty() && matches!(self.errand, Errand::Free { want: Want::Rest, .. }) }
+
+    /// Picks the picture and the habits.
+    pub fn looks(&self) -> u8 { looks_of(self.name) }
+
+    pub fn doing(&self) -> String {
         if let Errand::Flee(_) = self.errand {
-            return "Running away";
+            return "Running away".into();
+        }
+        if let (Errand::Free { want, .. }, Activity::Working) = (self.errand, self.activity) {
+            return want.text(self.route.is_empty());
         }
         match self.activity {
             Activity::Eating(_) => "Eating",
@@ -232,6 +268,7 @@ impl Dwarf {
                 (Job::Woodcutting, Progress::Waiting) => "Looking for trees",
             },
         }
+        .into()
     }
 
     /// What there is to tell about them, for the page about them and for their grave.
@@ -451,6 +488,13 @@ pub struct Saved {
     /// Goals met, one bit each. Replaces `goals_met`.
     #[serde(default)]
     pub goals: u32,
+    // The people. Missing in saves from before 0.4.
+    #[serde(default)]
+    pub bonds: Vec<Bond>,
+    #[serde(default)]
+    pub graves: Vec<Grave>,
+    #[serde(default)]
+    pub small_talk: u8,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -467,10 +511,10 @@ pub struct World {
     /// Cells the water still wants to reach.
     pub(crate) flood: u8,
     found: u32,
-    finder: Finder,
+    pub(crate) finder: Finder,
     seen_down_to: usize,
     /// Searches for a way that are left in this turn.
-    searches: u8,
+    pub(crate) searches: u8,
     pub dwarves: Vec<Dwarf>,
     pub resources: Resources,
     pub year: u16,
@@ -480,13 +524,13 @@ pub struct World {
     messages: VecDeque<String>,
     rng: u32,
     /// Dwarves that have ever lived here; picks the next name.
-    arrivals: u8,
+    pub(crate) arrivals: u8,
     goals: u32,
     dug: u32,
     /// Highest score this fortress, or an earlier one on this device, has had.
     pub best: u32,
     /// Picks the fortress's name.
-    title: u16,
+    pub(crate) title: u16,
     chapters: VecDeque<Chapter>,
     /// A story waiting for an answer.
     tale: Option<Pending>,
@@ -496,6 +540,11 @@ pub struct World {
     quiet_days: u8,
     /// Where the cat is, if there is one.
     pub cat: Option<(u8, u8)>,
+    /// Between two of them each. Whoever never met has none.
+    pub(crate) bonds: Vec<Bond>,
+    pub graves: Vec<Grave>,
+    /// Days until the chronicle takes another small thing.
+    pub(crate) small_talk: u8,
 }
 
 impl std::fmt::Debug for World {
@@ -606,6 +655,9 @@ impl World {
             told: 0,
             quiet_days: FIRST_TALE,
             cat: None,
+            bonds: Vec::new(),
+            graves: Vec::new(),
+            small_talk: 0,
         };
         for _ in 0..8 {
             w.rand();
@@ -617,6 +669,7 @@ impl World {
         w.count();
         w.flags[..LEVEL].fill(KNOWN);
         w.spawn_dwarves();
+        w.old_acquaintances();
         w.add_message("The fortress is founded!");
         w.write_down(format!("Seven dwarves came to the hill and called it {}.", w.name()));
         w
@@ -681,6 +734,8 @@ impl World {
     }
 
     pub fn has_found(&self, what: Found) -> bool { self.found >> what as u32 & 1 == 1 }
+
+    pub fn has_found_any_cave(&self) -> bool { [Found::CaveHigh, Found::CaveLow, Found::Sea, Found::Road].into_iter().any(|f| self.has_found(f)) }
 
     fn set(&mut self, x: usize, y: usize, t: Tile) {
         if x < MAP_W && y < MAP_H {
@@ -816,8 +871,7 @@ impl World {
     }
 
     fn new_dwarf(&mut self, x: usize, y: usize, job: Job) -> Dwarf {
-        let name = self.arrivals;
-        self.arrivals = self.arrivals.wrapping_add(1);
+        let name = self.next_name();
         Dwarf {
             name,
             x: x as u8,
@@ -841,6 +895,7 @@ impl World {
             rest: 0,
             effort: 0,
             deepest: 0,
+            mind: Mind::of(self.title, name),
         }
     }
 
@@ -928,18 +983,24 @@ impl World {
         if self.told & ALL == ALL {
             self.told = 0;
         }
-        let open: Vec<u8> = (0..tale::COUNT as u8).filter(|i| self.told >> i & 1 == 0 && !(*i == 3 && self.cat.is_some())).collect();
         self.quiet_days = 12 + self.below(12) as u8;
+        // Only what fits what is going on, and with the people it fits.
+        let open: Vec<u8> = (0..tale::COUNT as u8).filter(|i| self.told >> i & 1 == 0 && tale::fits(self, *i)).collect();
         if open.is_empty() {
+            if self.told.count_ones() > 6 {
+                // What is left may never fit. Begin again.
+                self.told = 0;
+            }
             return;
         }
         let id = open[self.below(open.len() as u32) as usize];
         self.told |= 1 << id;
-        let n = self.dwarves.len() as u32;
-        let a = self.below(n);
-        let b = (a + 1 + self.below(n - 1)) % n;
-        self.tale = Some(Pending { id, who: self.dwarves[a as usize].name, other: self.dwarves[b as usize].name });
+        let (who, other) = tale::cast(self, id);
+        self.tale = Some(Pending { id, who, other });
     }
+
+    /// Whose grave is in this cell.
+    pub fn grave_at(&self, i: usize) -> Option<&Grave> { self.graves.iter().find(|g| g.at as usize == i) }
 
     /// Something from the past worth cutting in stone.
     pub(crate) fn carving_subject(&self) -> String {
@@ -981,6 +1042,7 @@ impl World {
         self.tick = self.tick.saturating_add(1);
         if self.tick % TICKS_PER_DAY == 0 {
             self.advance_day();
+            self.maybe_tale();
         }
         // Another one begins each turn, so that everybody gets to look for a way.
         let n = self.dwarves.len();
@@ -993,6 +1055,7 @@ impl World {
         }
         self.move_creatures();
         self.move_water();
+        self.live_together();
         // Remove the dead.
         let mut k = 0;
         while k < self.dwarves.len() {
@@ -1000,6 +1063,9 @@ impl World {
                 let d = self.dwarves.remove(k);
                 self.add_message(&format!("{} has starved.", d.name()));
                 self.write_down(format!("{} starved. {}", d.name(), d.story()).trim_end().to_string());
+                // Nobody asks about somebody who is gone.
+                self.tale = self.tale.filter(|p| p.who != d.name && p.other != d.name);
+                self.mourn(&d);
             } else {
                 k += 1;
             }
@@ -1016,6 +1082,9 @@ impl World {
             self.resources.food = self.resources.food.saturating_sub(1);
         }
         if self.tick % 30 == 0 {
+            if self.resources.drinks == 1 {
+                self.last_drink();
+            }
             self.resources.drinks = self.resources.drinks.saturating_sub(1);
         }
         if self.tick % 50 == 0 {
@@ -1080,7 +1149,8 @@ impl World {
 
     fn advance_day(&mut self) {
         self.day += 1;
-        self.maybe_tale();
+        self.small_talk = self.small_talk.saturating_sub(1);
+        self.another_day();
         if self.day <= DAYS_PER_SEASON {
             return;
         }
@@ -1149,32 +1219,6 @@ impl World {
         }
     }
 
-    /// Where a dwarf's happiness is heading: food, drink, rest, a bed each, and somewhere to sit.
-    fn contentment(&self, i: usize) -> u8 {
-        let d = &self.dwarves[i];
-        let seats = self.how_many(Tile::Table) + self.how_many(Tile::Chair);
-        let mut v = 60 + (seats.min(20) / 2) as i32;
-        if self.bed_count() >= self.dwarves.len() {
-            v += 15;
-        }
-        if self.resources.drinks == 0 {
-            v -= 20;
-        }
-        if self.resources.food == 0 {
-            v -= 20;
-        }
-        if d.hunger >= STAT_MAX {
-            v -= 30;
-        }
-        if d.energy == 0 {
-            v -= 10;
-        }
-        if self.cat.is_some() {
-            v += 5;
-        }
-        v.clamp(0, STAT_MAX as i32) as u8
-    }
-
     fn tick_dwarf(&mut self, i: usize) {
         let food = self.resources.food;
         let tick = self.tick;
@@ -1185,6 +1229,9 @@ impl World {
             d.energy = d.energy.saturating_sub(2);
             if d.hunger >= STAT_MAX && food == 0 {
                 d.health = d.health.saturating_sub(5);
+                if !d.mind.memories.iter().any(|m| m.what == What::Hungry && m.fresh > 30) {
+                    self.remember(i, What::Hungry, 0, 0);
+                }
             }
             self.heal(i);
             let d = &mut self.dwarves[i];
@@ -1205,6 +1252,9 @@ impl World {
             *h = if *h < goal { (*h + 2).min(goal) } else { h.saturating_sub(1).max(goal) };
         }
         if self.dwarves[i].activity == Activity::Working {
+            if !matches!(self.dwarves[i].errand, Errand::Flee(_)) {
+                self.takes_fright(i);
+            }
             self.work(i);
             return;
         }
@@ -1217,6 +1267,10 @@ impl World {
             Activity::Eating(n) => {
                 d.hunger = d.hunger.saturating_sub(10);
                 d.activity = if n <= 1 { Activity::Working } else { Activity::Eating(n - 1) };
+                if n <= 1 {
+                    // After a meal an hour is their own.
+                    d.mind.leisure = 3;
+                }
             }
             Activity::Sleeping => {
                 d.energy = d.energy.saturating_add(10).min(STAT_MAX);
@@ -1238,12 +1292,17 @@ impl World {
             self.walk(i);
             return;
         }
+        self.think(i);
         if self.dwarves[i].errand == Errand::None && self.dwarves[i].job != Job::Idle {
             self.look_for_work(i);
         }
         if !self.dwarves[i].route.is_empty() {
             self.dwarves[i].progress = Progress::Walking;
             self.walk(i);
+            return;
+        }
+        if let Errand::Free { want, left } = self.dwarves[i].errand {
+            self.pass_time(i, want, left);
             return;
         }
         if self.tick % 3 != 0 {
@@ -1253,9 +1312,42 @@ impl World {
             Errand::Dig(p) => self.work_mining(i, p as usize),
             Errand::Cut(p) => self.work_cutting(i, p as usize),
             Errand::Farm(p) => self.work_farming(i, p as usize),
-            Errand::None | Errand::Flee(_) => {
+            Errand::None | Errand::Flee(_) | Errand::Free { .. } => {
                 self.dwarves[i].progress = Progress::Waiting;
                 self.wander(i);
+            }
+        }
+    }
+
+    /// Whether to do something of their own now: when hurt, when a friend is, after a meal, and
+    /// often when they have no job.
+    fn think(&mut self, i: usize) {
+        let d = &self.dwarves[i];
+        let hurt = d.health < mind::HURT && d.hunger < 90;
+        let free = matches!(d.errand, Errand::Free { .. });
+        if d.job != Job::Idle && !free && !hurt && self.tick % 10 == i as u32 % 10 && self.friend_in_need(i).is_some() {
+            // Whatever it was can wait.
+            let d = &mut self.dwarves[i];
+            d.errand = Errand::None;
+            d.route.clear();
+            d.mind.leisure = 1;
+        }
+        let resting = matches!(self.dwarves[i].errand, Errand::Free { want: Want::Rest, .. });
+        if hurt && !resting {
+            let d = &mut self.dwarves[i];
+            d.errand = Errand::None;
+            d.route.clear();
+        }
+        if self.dwarves[i].errand != Errand::None {
+            return;
+        }
+        let d = &mut self.dwarves[i];
+        let own = d.mind.leisure > 0;
+        d.mind.leisure = d.mind.leisure.saturating_sub(1);
+        if hurt || own || (d.job == Job::Idle && self.below(12) == 0) {
+            self.look_for_pastime(i);
+            if self.dwarves[i].errand != Errand::None {
+                self.dwarves[i].mind.leisure = 0;
             }
         }
     }
@@ -1283,7 +1375,11 @@ impl World {
         let (x, y, z) = xyz(to);
         let d = &mut self.dwarves[i];
         (d.x, d.y, d.z) = (x as u8, y as u8, z as u8);
+        let deeper = z as u8 > d.deepest;
         d.deepest = d.deepest.max(z as u8);
+        if deeper {
+            self.remember(i, What::FirstDown, 0, z as u8);
+        }
         if self.is_wet(to) && self.tick % 4 == 0 {
             let d = &mut self.dwarves[i];
             d.happiness = d.happiness.saturating_sub(1);
@@ -1303,7 +1399,7 @@ impl World {
 
     /// Set out for the nearest cell for which `goal` holds. False if there is none, or no time
     /// left to look this turn.
-    fn set_out(&mut self, i: usize, goal: impl Fn(&World, usize) -> bool) -> bool {
+    pub(crate) fn set_out(&mut self, i: usize, goal: impl Fn(&World, usize) -> bool) -> bool {
         if self.searches == 0 {
             return false;
         }
@@ -1324,15 +1420,17 @@ impl World {
     }
 
     /// Where the route ends.
-    fn end_of_route(&self, i: usize) -> usize {
+    pub(crate) fn end_of_route(&self, i: usize) -> usize {
         let d = &self.dwarves[i];
         d.route.bytes().rev().fold(d.at(), |at, way| step(at, way).unwrap_or(at))
     }
 
     fn look_for_safety(&mut self, i: usize) {
         let at = self.dwarves[i].at();
+        let shy = self.dwarves[i].mind.fear == Some(Fear::Animals);
         self.set_out(i, |w, c| {
-            let far = w.creatures.iter().filter(|k| k.kind == Kind::Hookjaw).all(|k| crate::life::apart(k.at as usize, c).is_none_or(|n| n > 9));
+            let all_far = !shy || w.creatures.iter().all(|k| crate::life::apart(k.at as usize, c).is_none_or(|n| n > 4));
+            let far = all_far && !w.is_wet(c) && w.creatures.iter().filter(|k| k.kind == Kind::Hookjaw).all(|k| crate::life::apart(k.at as usize, c).is_none_or(|n| n > 9));
             far && c != at
         });
     }
@@ -1346,11 +1444,13 @@ impl World {
         if self.searches == 0 {
             return;
         }
+        // They have just looked, and there was nothing.
+        let again = self.dwarves[i].rest == 1;
         self.dwarves[i].rest = 0;
         let taken = |w: &World, e: Errand| w.dwarves.iter().any(|d| d.errand == e);
         let found = match self.dwarves[i].job {
             Job::Idle => false,
-            Job::Mining => self.look_for_digging(i),
+            Job::Mining => self.look_for_digging(i, again),
             Job::Farming => {
                 let ok = self.set_out(i, |w, c| matches!(w.map[c], Tile::Farm | Tile::Crop) && !taken(w, Errand::Farm(c as u16)))
                     // More farmers than plots: share.
@@ -1379,40 +1479,38 @@ impl World {
     }
 
     /// What a dwarf is doing, seen with everything that is going on.
-    pub fn doing(&self, i: usize) -> &'static str {
+    pub fn doing(&self, i: usize) -> String {
         let d = &self.dwarves[i];
         let waits = d.activity == Activity::Working && d.job == Job::Mining && d.progress == Progress::Waiting && d.errand == Errand::None;
         let claimed = |p: u16| self.dwarves.iter().any(|d| d.errand == Errand::Dig(p));
         if waits && d.rest > 0 && self.orders.iter().any(|p| !claimed(*p)) {
-            return "No way to the marked rock";
+            return "No way to the marked rock".into();
         }
         d.doing()
     }
 
     /// Cells from which an order can be carried out: beside it, or on it if that can be stood on.
-    fn around(p: usize) -> impl Iterator<Item = usize> { b"wens".iter().filter_map(move |w| step(p, *w)).chain([p]) }
+    pub(crate) fn around(p: usize) -> impl Iterator<Item = usize> { b"wens".iter().filter_map(move |w| step(p, *w)).chain([p]) }
 
-    fn look_for_digging(&mut self, i: usize) -> bool {
+    fn look_for_digging(&mut self, i: usize, again: bool) -> bool {
         let taken: Vec<u16> = self.dwarves.iter().filter_map(|d| if let Errand::Dig(p) = d.errand { Some(p) } else { None }).collect();
         let free: Vec<u16> = self.orders.iter().copied().filter(|p| !taken.contains(p)).collect();
         if free.is_empty() {
             return false;
         }
+        // Whoever is afraid of the deep first looks for something higher up. If there is nothing,
+        // they think about it for a while, and go.
+        let high = free.iter().filter(|p| (**p as usize) < mind::DEEP * LEVEL).count();
+        let picky = !again && self.dwarves[i].mind.fear == Some(Fear::Deep) && high > 0 && high < free.len();
         // Nothing has changed since this one last looked in vain: it would be in vain again. Only
         // saves the work, so it is not in the save.
-        let vain = Vain { who: self.dwarves[i].name, changes: self.finder.changes, taken: taken.clone(), picky: false };
+        let vain = Vain { who: self.dwarves[i].name, changes: self.finder.changes, taken: taken.clone(), picky };
         if let Some((_, long)) = self.finder.vain.iter().find(|v| v.0 == vain).filter(|_| self.searches > 0) {
             self.searches = if *long { 0 } else { self.searches - 1 };
             return false;
         }
         let fair = self.searches > 0;
-        for p in &free {
-            World::around(*p as usize).for_each(|c| self.flags[c] |= TARGET);
-        }
-        let ok = self.set_out(i, |w, c| w.flags[c] & TARGET != 0);
-        for p in &free {
-            World::around(*p as usize).for_each(|c| self.flags[c] &= !TARGET);
-        }
+        let ok = self.set_out_for(i, if picky { &free[..high] } else { &free });
         if !ok && fair {
             self.finder.vain.retain(|v| v.0.who != vain.who);
             self.finder.vain.push((vain, self.finder.was_long()));
@@ -1422,6 +1520,18 @@ impl World {
             let p = World::around(end).find(|c| self.is_order(*c) && !taken.contains(&(*c as u16)));
             self.dwarves[i].errand = p.map_or(Errand::None, |p| Errand::Dig(p as u16));
             self.dwarves[i].effort = 0;
+        }
+        ok
+    }
+
+    /// Set out for the nearest cell from which one of these orders can be carried out.
+    pub(crate) fn set_out_for(&mut self, i: usize, orders: &[u16]) -> bool {
+        for p in orders {
+            World::around(*p as usize).for_each(|c| self.flags[c] |= TARGET);
+        }
+        let ok = self.set_out(i, |w, c| w.flags[c] & TARGET != 0);
+        for p in orders {
+            World::around(*p as usize).for_each(|c| self.flags[c] &= !TARGET);
         }
         ok
     }
@@ -1441,6 +1551,7 @@ impl World {
             d.effort = 0;
             d.errand = Errand::None;
             self.dig(i, p);
+            self.works_in_fear(i);
         }
     }
 
@@ -1486,6 +1597,7 @@ impl World {
                 Tile::Ore => gain(&mut self.resources.ore, 3 + z as u32 / 3),
                 Tile::Gem => {
                     gain(&mut self.resources.gems, 1 + z as u32 / 4);
+                    self.remember(i, What::Gem, 0, z as u8);
                     let n = self.dwarves[i].name();
                     if self.first(Found::Gem) {
                         self.add_message(&format!("{n} holds up a bright stone."));
@@ -1589,6 +1701,7 @@ impl World {
         if open + water < 4 {
             return;
         }
+        self.remember(i, What::Cave, 0, z as u8);
         let n = self.dwarves[i].name();
         self.add_message(&match (z, water) {
             (deep::BOTTOM, _) => format!("{n} has found a road on level {z}."),
@@ -1890,6 +2003,9 @@ impl World {
 
     // ---- save / restore ----
 
+    /// Give back the room searches need, before something else needs it.
+    pub fn tidy(&mut self) { self.finder = Finder::default(); }
+
     pub fn to_saved(&self) -> Saved {
         Saved {
             version: SAVE_VERSION,
@@ -1921,6 +2037,9 @@ impl World {
             told: self.told,
             quiet_days: self.quiet_days,
             cat: self.cat,
+            bonds: self.bonds.clone(),
+            graves: self.graves.clone(),
+            small_talk: self.small_talk,
         }
     }
 
@@ -1969,6 +2088,10 @@ impl World {
         if s.dwarves.len() > MAX_DWARVES {
             return Err(bad);
         }
+        let nobody = |n: u8| s.dwarves.iter().all(|d| d.name != n);
+        if s.version >= 3 && s.bonds.iter().any(|b| b.a >= b.b || nobody(b.a) || nobody(b.b)) {
+            return Err(bad);
+        }
         for d in &s.dwarves {
             let stats = [d.happiness, d.hunger, d.energy, d.health];
             let skills = [d.skill_mining, d.skill_farming, d.skill_cutting];
@@ -2001,6 +2124,18 @@ impl World {
             goals = (1 << s.goals_met.min(10)) - 1;
             creatures.clear();
         }
+        let mut dwarves = s.dwarves.clone();
+        let mut tale = s.tale.filter(|p| (p.id as usize) < tale::COUNT);
+        if s.version < 3 {
+            for d in &mut dwarves {
+                d.name = renamed(d.name);
+                d.mind = Mind::of(s.title, d.name);
+            }
+            if let Some(p) = &mut tale {
+                (p.who, p.other) = (renamed(p.who), renamed(p.other));
+            }
+        }
+        let graves = s.graves.iter().filter(|g| map.get(g.at as usize) == Some(&Tile::Grave)).cloned().collect();
         let mut w = World {
             map,
             flags,
@@ -2013,7 +2148,7 @@ impl World {
             finder: Finder::default(),
             searches: SEARCHES,
             seen_down_to: 0,
-            dwarves: s.dwarves.clone(),
+            dwarves,
             resources: *r,
             year: s.year,
             season: s.season,
@@ -2028,15 +2163,21 @@ impl World {
             title: s.title,
             chapters,
             // The rest of the story is not worth losing a fortress over: what makes no sense is left out.
-            tale: s.tale.filter(|p| (p.id as usize) < tale::COUNT),
+            tale,
             told: s.told,
             quiet_days: if s.quiet_days == 0 && s.version < 2 { FIRST_TALE } else { s.quiet_days },
             cat,
+            bonds: s.bonds.clone(),
+            graves,
+            small_talk: s.small_talk,
         };
         if old {
             // The hill stands as it was. What is below it has been there all along.
             let seed = w.deep_seed();
             w.creatures = deep::make(&mut w.map, seed);
+        }
+        if s.version < 3 {
+            w.old_acquaintances();
         }
         w.count();
         w.seen_down_to = w.flags.iter().rposition(|f| f & KNOWN != 0).map_or(0, |i| i / LEVEL);

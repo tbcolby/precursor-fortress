@@ -6,7 +6,8 @@ use crate::art;
 use crate::canvas::{Canvas, Sprite};
 use crate::path::step;
 use crate::world::{cell, Season, LEVEL, LEVELS, MAP_H, MAP_W};
-use crate::{Activity, Progress, Tile, World};
+use crate::mind::Want;
+use crate::{Activity, Errand, Progress, Tile, World};
 
 /// Side of a cell in pixels.
 pub const TILE: i32 = 16;
@@ -243,6 +244,7 @@ fn ground(c: &mut Canvas, w: &World, at: (usize, usize, usize), px: i32, py: i32
             c.fill((px + 13, py + 7, px + 13, py + 15), true);
         }
         Tile::Floor => {}
+        Tile::Grave => c.put(&art::GRAVE, px, py),
         Tile::Farm => c.put(&art::FARM, px, py),
         Tile::Crop => c.put(&art::CROP, px, py),
         Tile::Door => c.put(&art::DOOR, px, py),
@@ -266,7 +268,7 @@ fn ground(c: &mut Canvas, w: &World, at: (usize, usize, usize), px: i32, py: i32
 }
 
 /// The pictures and what they are, for the help: ground first, then what lives there.
-pub const LEGEND: [(&str, &Sprite); 18] = [
+pub const LEGEND: [(&str, &Sprite); 20] = [
     ("Ore", &art::ORE),
     ("Bright stone", &art::GEM),
     ("Stairs down", &art::STAIRS_DOWN),
@@ -285,6 +287,8 @@ pub const LEGEND: [(&str, &Sprite); 18] = [
     ("Mossback", &art::MOSSBACK),
     ("Hookjaw: bites", &art::HOOKJAW),
     ("Cat", &art::CAT),
+    ("Grave", &art::GRAVE),
+    ("Quarrel", &art::CROSS),
 ];
 
 /// Draw the map into the top left of `c`, and the gauge at its right edge.
@@ -319,14 +323,18 @@ pub fn map(c: &mut Canvas, w: &World, v: &View) {
     }
     for d in &w.dwarves {
         let Some((px, py)) = here(d.at()) else { continue };
-        if d.activity == Activity::Sleeping {
+        if d.activity == Activity::Sleeping || d.lies_hurt() {
             c.put(&art::ASLEEP, px, py);
             continue;
         }
-        c.put(&art::person(d.name), px, py);
+        c.put(&art::person(d.looks()), px, py);
         if matches!(d.activity, Activity::Eating(_)) {
             c.put(&art::MEAL, px, py);
-        } else if d.job == crate::Job::Mining && d.progress == Progress::Busy {
+        } else if let Errand::Free { want: Want::Friend(_) | Want::Bedside(_), .. } = d.errand {
+            c.put(&art::TALK, px, py);
+        } else if d.mind.cross > 45 {
+            c.put(&art::CROSS, px, py);
+        } else if d.job == crate::Job::Mining && d.progress == Progress::Busy && matches!(d.errand, Errand::Dig(_) | Errand::None) {
             c.put(&art::PICK, px, py);
         }
     }
@@ -476,7 +484,7 @@ mod tests {
 
     #[test]
     fn twelve_dwarves_look_different() {
-        for a in 0..12 {
+        for a in 0..24 {
             for b in 0..a {
                 assert_ne!(art::person(a), art::person(b), "{a} {b}");
             }

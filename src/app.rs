@@ -1,6 +1,7 @@
 //! Input, saving and drawing for the fortress sim. All rules live in
 //! `fortress-core`.
 
+use fortress_core::mind::PETS;
 use fortress_core::tale::{Tale, QUIRKS};
 use fortress_core::world::{Legend, Saved};
 use fortress_core::art;
@@ -199,6 +200,7 @@ impl App {
         if !self.dirty || self.read_only {
             return;
         }
+        self.world.tidy();
         match self.store.save(STATE_KEY, &self.world.to_saved()) {
             Ok(()) => {
                 self.dirty = false;
@@ -467,7 +469,7 @@ impl App {
         self.dwarf = i;
         (self.cx, self.cy, self.cz) = (d.x as usize, d.y as usize, d.z as usize);
         self.corner = None;
-        self.status = format!("{}: {}.", d.name(), w.doing(i).to_lowercase());
+        self.status = format!("{}: {}.", d.name(), lower(&w.doing(i)));
     }
 
     /// What to say about an order just given.
@@ -874,10 +876,16 @@ impl App {
             return "Arrows: other corner · ⏎ dig all of it · Backspace no".into();
         }
         if let Some(d) = w.who(i) {
-            return format!("{}, {}: {} · D dwarves", d_name(w, d), w.dwarves[d].mood(), w.doing(d).to_lowercase());
+            return format!("{}, {}: {} · D dwarves", d_name(w, d), w.dwarves[d].mood(), lower(&w.doing(d)));
         }
         if let Some(c) = w.creature_at(i).filter(|_| w.is_known(i)) {
-            return format!("A {}. {}", c.kind.name(), c.kind.about());
+            return match c.pet.checked_sub(1) {
+                Some(p) => format!("{}, a {}. {}", PETS[p as usize % PETS.len()], c.kind.name(), c.kind.about()),
+                None => format!("A {}. {}", c.kind.name(), c.kind.about()),
+            };
+        }
+        if let Some(g) = w.grave_at(i) {
+            return format!("Here lies {}. {}", g.name(), g.line);
         }
         let t = w.looks_like(i);
         let name = if w.is_order(i) { "To dig" } else { t.name() };
@@ -895,44 +903,75 @@ impl App {
         let s = &self.screen;
         let top = s.header(&format!("Dwarves ({} of {})", self.world.dwarves.len(), MAX_DWARVES));
         let bottom = s.footer("1 rest · 2 mine · 3 farm · 4 wood · ⏎ more · Backspace");
-        let items: Vec<String> =
-            self.world.dwarves.iter().enumerate().map(|(i, d)| format!("{}: {}, {}", d.name(), self.world.doing(i).to_lowercase(), d.mood())).collect();
-        let rows = precursor_appkit::layout::rows_that_fit(bottom - top, s.line_height(GlyphStyle::Regular) + 4);
-        let mut state = ListState { selected: self.dwarf.min(items.len().saturating_sub(1)), top: 0 };
-        state.clamp(items.len(), rows);
-        s.list(top, bottom, &items, &state);
+        let w = &self.world;
+        let n = w.dwarves.len();
+        if n == 0 {
+            return;
+        }
+        // All twelve fit, with a picture each.
+        let each = ((bottom - top) / MAX_DWARVES as isize).clamp(34, 40);
+        let rows = ((bottom - top) / each).max(1) as usize;
+        let mut state = ListState { selected: self.dwarf.min(n - 1), top: 0 };
+        state.clamp(n, rows);
+        let right = s.size().x - 6;
+        for (k, d) in w.dwarves.iter().enumerate().skip(state.top).take(rows) {
+            let y = top + (k - state.top) as isize * each;
+            if k == state.selected {
+                s.frame(Point::new(2, y), Point::new(s.size().x - 3, y + each - 1), 2);
+            }
+            self.sprite(&art::person(d.looks()), 6, y + (each - 32) / 2, 2);
+            let line = |y: isize, style, text: &str| s.text_in(Point::new(46, y), Point::new(right, y + 16), style, text);
+            line(y + 3, GlyphStyle::Bold, &format!("{}, {}", d.name(), d.mood()));
+            line(y + 18, GlyphStyle::Small, &w.doing(k));
+        }
     }
 
+    /// One dwarf: what they look like, how they are and why, who matters to them, and what they
+    /// remember.
     fn draw_detail(&mut self) {
         let s = &self.screen;
-        let Some(d) = self.world.dwarves.get(self.dwarf) else { return };
+        let w = &self.world;
+        let Some(d) = w.dwarves.get(self.dwarf) else { return };
         let top = s.header(&format!("{}, {}", d.name(), d.mood()));
-        let bottom = s.footer("1 rest · 2 mine · 3 farm · 4 wood · ↑↓ next · Backspace");
-        let mut y = s.para(top + 2, bottom, GlyphStyle::Bold, self.world.doing(self.dwarf)) + 6;
-        let label_w = 96;
-        for (name, value, max) in [
-            ("Health", d.health, 100),
-            ("Happiness", d.happiness, 100),
-            ("Energy", d.energy, 100),
-            ("Hunger", d.hunger, 100),
-            ("Mining", d.skill_mining, 20),
-            ("Farming", d.skill_farming, 20),
-            ("Woodcutting", d.skill_cutting, 20),
-        ] {
-            let h = s.line_height(GlyphStyle::Regular);
-            s.text_in(Point::new(6, y), Point::new(6 + label_w, y + h), GlyphStyle::Regular, name);
-            s.text_in(Point::new(10 + label_w, y), Point::new(42 + label_w, y + h), GlyphStyle::Regular, &value.to_string());
-            let (x0, full) = (46 + label_w, s.size().x - 14 - (46 + label_w));
-            s.frame(Point::new(x0, y + 2), Point::new(x0 + full, y + 13), 1);
+        let bottom = s.footer("1 rest · 2 mine · 3 farm · 4 wood · C on the map · ↑↓ next");
+        let right = s.size().x - 6;
+        let small = s.line_height(GlyphStyle::Small);
+        s.frame(Point::new(6, top + 4), Point::new(61, top + 59), 2);
+        self.sprite(&art::person(d.looks()), 10, top + 8, 3);
+        s.text_in(Point::new(70, top + 4), Point::new(right, top + 20), GlyphStyle::Bold, &w.doing(self.dwarf));
+        s.text_in(Point::new(70, top + 21), Point::new(right, top + 53), GlyphStyle::Regular, &w.because(self.dwarf));
+        let mut y = top + 66;
+        let half = s.size().x / 2;
+        for (k, (name, value)) in [("Health", d.health), ("Happy", d.happiness), ("Rested", d.energy), ("Hungry", d.hunger)].into_iter().enumerate() {
+            let (x, y) = (6 + k as isize % 2 * half, y + k as isize / 2 * small);
+            s.text_in(Point::new(x, y), Point::new(x + 44, y + small), GlyphStyle::Small, name);
+            let (x0, full) = (x + 46, half - 64);
+            s.frame(Point::new(x0, y + 2), Point::new(x0 + full, y + 9), 1);
             if value > 0 {
-                s.fill(Point::new(x0, y + 2), Point::new(x0 + full * value as isize / max, y + 13), PixelColor::Dark);
+                s.fill(Point::new(x0, y + 2), Point::new(x0 + full * value as isize / 100, y + 9), PixelColor::Dark);
             }
-            y += h + 4;
         }
-        let quirk = QUIRKS[(d.name as usize * 5 + self.world.name().len()) % QUIRKS.len()];
-        y = s.para(y + 4, bottom, GlyphStyle::Regular, quirk);
-        y = s.para(y, bottom, GlyphStyle::Regular, &d.story());
-        s.para(y + 6, bottom, GlyphStyle::Small, "Skills run to 20 and grow with use. Dwarves eat and sleep by themselves, then go back to work.");
+        y += 2 * small + 1;
+        let skills = format!("Skill in mining {}, farming {}, woodcutting {} of 20.", d.skill_mining, d.skill_farming, d.skill_cutting);
+        y = s.para(y, bottom, GlyphStyle::Small, &skills) + 3;
+        let m = &d.mind;
+        let fear = m.fear.map_or(String::new(), |f| format!(" Afraid of {}.", f.text()));
+        y = s.para(y, bottom, GlyphStyle::Regular, &format!("Likes {} and {}.{fear}", m.likes[0].text(), m.likes[1].text()));
+        for b in w.close_to(d.name, true).chain(w.close_to(d.name, false)) {
+            y = s.para(y, bottom, GlyphStyle::Regular, &w.bond_text(d.name, b));
+        }
+        if !m.memories.is_empty() {
+            y = s.para(y + 4, bottom, GlyphStyle::Bold, "Remembers");
+            for m in m.memories.iter().rev() {
+                y = s.para(y, bottom, GlyphStyle::Small, &format!("{} {}: {}", m.season.name(), m.year, w.memory_text(m)));
+            }
+        }
+        let story = d.story();
+        if !story.is_empty() {
+            y = s.para(y + 4, bottom, GlyphStyle::Small, &story);
+        }
+        let quirk = QUIRKS[(d.looks() as usize * 5 + w.name().len()) % QUIRKS.len()];
+        s.para(y, bottom, GlyphStyle::Small, quirk);
     }
 
     fn draw_build(&mut self) {
@@ -1067,10 +1106,16 @@ impl App {
             y + 6,
             bottom,
             GlyphStyle::Regular,
-            "Miners dig what you mark. Farmers grow food, except in winter. Spare beds bring migrants. With no food, dwarves starve. \
+            "Miners dig what you mark. Farmers grow food, except in winter. Spare beds bring migrants. Without food they starve. To get to know somebody, press D, pick them and press Enter. \
              Time runs only while this app is in front.",
         );
     }
+}
+
+/// For the middle of a sentence. Names keep their capitals.
+fn lower(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map_or(String::new(), |f| f.to_lowercase().chain(c).collect())
 }
 
 fn d_name(w: &World, i: usize) -> &'static str { w.dwarves[i].name() }

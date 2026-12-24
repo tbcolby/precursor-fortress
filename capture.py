@@ -24,6 +24,10 @@ def run(ctl, outdir) -> int:
     ctl.inject_string("d")                 # dwarf list
     ctl.sleep(1.0)
     shot("03_dwarves.png")
+    ctl.inject_line("")                    # Enter: one of them
+    ctl.sleep(1.0)
+    shot("03_person.png")
+    ctl.timed_key("BackSpace", after=1.0)
     ctl.timed_key("BackSpace", after=1.0)  # back to the map
     ctl.inject_string("b")                 # build menu
     ctl.sleep(1.0)

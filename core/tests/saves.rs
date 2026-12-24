@@ -33,6 +33,8 @@ fn a_fortress_from_0_2_opens_with_nothing_lost() {
             assert_eq!((a.x, a.y, a.z, a.job, a.activity), (b.x, b.y, 0, b.job, b.activity));
             assert_eq!((a.happiness, a.hunger, a.energy, a.health), (b.happiness, b.hunger, b.energy, b.health));
             assert_eq!((a.dug, a.felled, &a.known_for), (b.dug, b.felled, &b.known_for));
+            // Everybody keeps the name they went by.
+            assert_eq!(a.name(), world::NAMES[b.name as usize % 12]);
         }
         // There is something to look for below, the same each time it is opened.
         assert_eq!(w, open(&format!("0.2.0/{name}")).1);
@@ -116,5 +118,19 @@ fn a_fortress_from_0_3_opens_with_nothing_lost() {
             }
         }
         check_known(&w);
+    }
+}
+
+#[test]
+fn a_fortress_from_0_4_opens_exactly_as_it_was() {
+    for name in ["people", "deep", "grave"] {
+        let (s, mut w) = open(&format!("0.4.0/{name}"));
+        let json = |s: &Saved| serde_json::to_string(s).unwrap();
+        assert_eq!(json(&w.to_saved()), json(&s));
+        assert_eq!(w.graves.is_empty(), name != "grave");
+        for _ in 0..3_000 {
+            w.step();
+        }
+        check(&w);
     }
 }
