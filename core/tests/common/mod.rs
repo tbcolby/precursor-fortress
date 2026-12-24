@@ -40,8 +40,14 @@ pub fn check(w: &World) {
         let t = w.tile(k.at as usize);
         assert!(!matches!(t, Tile::Rock | Tile::Ore | Tile::Gem | Tile::Wall), "a {} in {t:?}", k.kind.name());
     }
+    if let Some((x, y)) = w.cat {
+        assert!(w.get(x as usize, y as usize).walkable(), "the cat is in a wall");
+    }
     for &o in w.orders() {
         assert!(w.is_order(o as usize));
+        let t = w.looks_like(o as usize);
+        let down = w.is_stairs_order(o as usize) && matches!(t, Tile::Floor | Tile::Cave | Tile::Stairs | Tile::Road);
+        assert!(t.diggable() || down, "an order to dig {t:?}");
     }
     for t in Tile::ALL {
         let n = (0..CELLS).filter(|&i| w.tile(i) == t).count();

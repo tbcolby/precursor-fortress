@@ -25,6 +25,7 @@ fn play(seed: u32, turns: u32) -> World {
         }
     }
     check(&w);
+    assert_eq!(World::from_saved(&w.to_saved()).expect("it can be opened again"), w, "seed {seed}");
     w
 }
 

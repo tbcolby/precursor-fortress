@@ -47,7 +47,7 @@ pub fn cell_under(v: &View, (w, h): (i32, i32), (px, py): (i32, i32)) -> Option<
     let (cols, rows) = fits(w, h);
     let (x, y) = (px.div_euclid(TILE), py.div_euclid(TILE));
     let inside = x >= 0 && y >= 0 && x < cols as i32 && y < rows as i32;
-    inside.then_some((x as usize + v.origin.0, y as usize + v.origin.1)).filter(|c| c.0 < MAP_W && c.1 < MAP_H)
+    inside.then(|| (x as usize + v.origin.0, y as usize + v.origin.1)).filter(|c| c.0 < MAP_W && c.1 < MAP_H)
 }
 
 /// Something that is always the same for the same cell.

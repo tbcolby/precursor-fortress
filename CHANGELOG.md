@@ -13,6 +13,7 @@
 - Three more goals. If you had met them all, there is something to do again.
 - The help has a second page: what the pictures are.
 - Fortresses from 0.2 open as they were. What is under them was there all along.
+- With twelve dwarves and ten levels open, a turn takes about 2 thousandths of a second and 23 at the worst; a new level is on the screen in under a fifth of a second (in an emulator at 100 MHz).
 - Put right: people could slip through the corner between two walls.
 
 ## 0.2.0: Stories

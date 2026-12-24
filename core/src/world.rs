@@ -693,6 +693,12 @@ impl World {
         self.counts[t as usize] += 1;
         self.map[i] = t;
         self.finder.changes = self.finder.changes.wrapping_add(1);
+        if self.cat.is_some_and(|(x, y)| idx(x as usize, y as usize) == i) && !t.walkable() {
+            // It steps aside, and if it can't, it goes to somebody.
+            let aside = World::around(i).find(|&c| c < LEVEL && self.tile(c).walkable()).map(xyz);
+            let to = aside.or_else(|| self.dwarves.iter().find(|d| d.z == 0).map(|d| (d.x as usize, d.y as usize, 0)));
+            self.cat = to.map(|(x, y, _)| (x as u8, y as u8));
+        }
     }
 
     fn count(&mut self) {
@@ -948,7 +954,10 @@ impl World {
     }
 
     pub(crate) fn adopt_cat(&mut self, who: u8) {
-        self.cat = self.dwarves.iter().find(|d| d.name == who).map(|d| (d.x, d.y));
+        // With whoever let it in, or in the hall if they are down below.
+        let friend = self.dwarves.iter().find(|d| d.name == who && d.z == 0).map(|d| (d.x, d.y));
+        let hall = || (idx(0, 7)..LEVEL).chain(0..LEVEL).find(|&i| self.map[i].walkable()).map(|i| ((i % MAP_W) as u8, (i / MAP_W) as u8));
+        self.cat = friend.or_else(hall);
     }
 
     /// The cat goes where it likes, mostly nowhere.
@@ -1515,6 +1524,7 @@ impl World {
     /// a cave, and is seen as a whole by [`see_caves`](Self::see_caves).
     fn see_around(&mut self, p: usize) {
         self.flags[p] |= KNOWN;
+        self.think_again(p);
         let (x, y, z) = xyz(p);
         self.seen_down_to = self.seen_down_to.max(z);
         for v in y.saturating_sub(1)..=(y + 1).min(MAP_H - 1) {
@@ -1525,6 +1535,17 @@ impl World {
                 }
             }
         }
+    }
+
+    /// An order was given for rock nobody had seen. If it is no rock after all, there is nothing to dig.
+    fn think_again(&mut self, p: usize) {
+        if self.is_order(p) && !World::order_fits(self.tile(p), self.is_stairs_order(p)) {
+            self.forget_order(p);
+        }
+    }
+
+    fn order_fits(t: Tile, stairs: bool) -> bool {
+        t.diggable() || (stairs && matches!(t, Tile::Floor | Tile::Cave | Tile::Stairs | Tile::Road))
     }
 
     /// Taking down a wall may open a cave as well.
@@ -1933,7 +1954,7 @@ impl World {
         for (&m, what) in s.marks.iter().map(|m| (m, DIG)).chain(s.stairs.iter().map(|m| (m, STAIRS))) {
             let i = m as usize;
             let here = |i: usize| if flags[i] & KNOWN != 0 { map[i] } else { Tile::Rock };
-            let fits = |i: usize| here(i).diggable() || (what == STAIRS && matches!(here(i), Tile::Floor | Tile::Cave | Tile::Stairs | Tile::Road));
+            let fits = |i: usize| World::order_fits(here(i), what == STAIRS);
             if i >= CELLS || !fits(i) || flags[i] & (DIG | STAIRS) != 0 {
                 return Err(bad);
             }
@@ -2009,7 +2030,7 @@ impl World {
             // The rest of the story is not worth losing a fortress over: what makes no sense is left out.
             tale: s.tale.filter(|p| (p.id as usize) < tale::COUNT),
             told: s.told,
-            quiet_days: if s.quiet_days == 0 { FIRST_TALE } else { s.quiet_days },
+            quiet_days: if s.quiet_days == 0 && s.version < 2 { FIRST_TALE } else { s.quiet_days },
             cat,
         };
         if old {
