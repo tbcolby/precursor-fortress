@@ -243,7 +243,7 @@ impl World {
     pub(crate) fn grow_fungus(&mut self) {
         for i in crate::world::LEVEL..crate::world::CELLS {
             if self.tile(i) == Tile::Cave && self.is_known(i) && crate::deep::roomy(self.cells(), i) && self.below(9) == 0 {
-                let taken = self.who(i).is_some() || self.creature_at(i).is_some() || self.is_order(i);
+                let taken = self.who(i).is_some() || self.creature_at(i).is_some() || self.foe_at(i).is_some() || self.heap_at(i).is_some() || self.is_order(i);
                 if !taken {
                     self.put(i, Tile::Fungus);
                 }

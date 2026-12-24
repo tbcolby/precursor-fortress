@@ -241,7 +241,8 @@ fn a_hookjaw_hurts_but_never_kills_and_people_run() {
         w.order_block((14, 20), (26, 28), 8);
         let (mut ran, mut scared) = (false, false);
         for _ in 0..4_000 {
-            w.resources.food = 500;
+            // Nobody else comes who bites.
+            (w.resources.food, w.band.below, w.band.next) = (500, 90, 90);
             w.step();
             ran |= w.dwarves.iter().any(|d| d.doing() == "Running away");
             scared |= w.dwarves.iter().any(|d| d.mind.memories.iter().any(|m| m.what == mind::What::Frightened));

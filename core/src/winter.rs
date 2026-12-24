@@ -17,6 +17,8 @@ pub const FREEZING: u8 = 60;
 /// What a meal takes, and what it takes when it is cold.
 pub const MEAL: u32 = 2;
 pub const WINTER_MEAL: u32 = 3;
+/// And in a hard winter.
+pub const HARD_MEAL: u32 = 5;
 /// Meals one person eats in a winter.
 const MEALS: u32 = 3;
 
@@ -111,6 +113,12 @@ impl World {
     /// The fire is burning. It burns all winter as long as there is wood.
     pub fn fire_burns(&self) -> bool { self.fire && self.how_many(Tile::Hearth) > 0 }
 
+    /// Logs a hearth burns in a day.
+    pub fn logs(&self) -> u32 { 1 + self.hard_winter as u32 }
+
+    /// Food for one meal in this year's winter.
+    pub fn winter_meal(&self) -> u32 { if self.hard_winter { HARD_MEAL } else { WINTER_MEAL } }
+
     pub(crate) fn hearths(&self) -> Vec<usize> {
         if self.how_many(Tile::Hearth) == 0 {
             return Vec::new();
@@ -120,7 +128,7 @@ impl World {
 
     /// Each morning in winter the fires take a log each.
     pub(crate) fn feed_the_fire(&mut self) {
-        let n = self.how_many(Tile::Hearth) as u32;
+        let n = self.how_many(Tile::Hearth) as u32 * self.logs();
         if self.season != Season::Winter || n == 0 {
             self.fire = false;
             return;
@@ -152,8 +160,8 @@ impl World {
             match (outside, coat) {
                 (true, false) => 4,
                 (true, true) => 1,
-                (false, false) => 2,
-                (false, true) => -1,
+                (false, false) => 2 + 2 * self.hard_winter as i32,
+                (false, true) => self.hard_winter as i32 - 1,
             }
         };
         let d = &mut self.dwarves[i];
@@ -220,8 +228,8 @@ impl World {
         let share = |n: u32| (n * part).div_ceil(DAYS_PER_SEASON as u32);
         Some(Forecast {
             days: left,
-            food: (self.all_of(Good::Food), share(self.dwarves.len() as u32 * MEALS * WINTER_MEAL)),
-            wood: (self.all_of(Good::Wood), share(self.how_many(Tile::Hearth) as u32 * DAYS_PER_SEASON as u32)),
+            food: (self.all_of(Good::Food), share(self.dwarves.len() as u32 * MEALS * self.winter_meal())),
+            wood: (self.all_of(Good::Wood), share(self.logs() * self.how_many(Tile::Hearth) as u32 * DAYS_PER_SEASON as u32)),
         })
     }
 

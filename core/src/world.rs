@@ -9,6 +9,7 @@
 
 use crate::deep;
 use crate::history::{Ruin, Year};
+use crate::menace::{Menace, FROM_YEAR};
 use crate::lore::{Did, Piece, Thing};
 use crate::life::{Creature, Kind, Wet, MAX_WET};
 use crate::mind::{self, Bond, Fear, Grave, Mind, Want, What};
@@ -40,7 +41,8 @@ pub const MAX_MESSAGES: usize = 50;
 /// 4: goods that lie about, workshops, a plan (0.5).
 /// 5: cold, coats and a trader (0.6). 6: trouble, and what helps against it (0.7).
 /// 7: carvings, songs, things with a name (0.8). 8: years, and an old fortress below (0.9).
-pub const SAVE_VERSION: u32 = 8;
+/// 9: what threatens a fortress from year 3 on (0.10).
+pub const SAVE_VERSION: u32 = 9;
 /// Highest value of any dwarf stat or skill.
 pub const STAT_MAX: u8 = 100;
 pub const SKILL_MAX: u8 = 20;
@@ -653,6 +655,15 @@ pub struct Saved {
     pub annals: Vec<Year>,
     #[serde(default)]
     pub ruin: Option<Ruin>,
+    // Danger. Missing in saves from before 0.10.
+    #[serde(default)]
+    pub menace: Option<Menace>,
+    #[serde(default)]
+    pub menaces: u8,
+    #[serde(default)]
+    pub hard_winter: bool,
+    #[serde(default)]
+    pub lesson: u8,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -684,7 +695,7 @@ pub struct World {
     /// Dwarves that have ever lived here; picks the next name.
     pub(crate) arrivals: u8,
     goals: u32,
-    dug: u32,
+    pub(crate) dug: u32,
     /// Highest score this fortress, or an earlier one on this device, has had.
     pub best: u32,
     /// Picks the fortress's name.
@@ -740,6 +751,14 @@ pub struct World {
     pub(crate) annals: Vec<Year>,
     /// What lies below because another fortress stood here.
     pub(crate) ruin: Option<Ruin>,
+    /// Who has been announced, and when they are here.
+    pub(crate) menace: Option<Menace>,
+    /// How often that has happened.
+    pub(crate) menaces: u8,
+    /// This year's winter is a hard one.
+    pub(crate) hard_winter: bool,
+    /// Which of the first lessons is open. 0: none. The simulation never looks at it.
+    pub lesson: u8,
 }
 
 impl std::fmt::Debug for World {
@@ -875,6 +894,10 @@ impl World {
             quiet_art: 0,
             annals: Vec::new(),
             ruin: None,
+            menace: None,
+            menaces: 0,
+            hard_winter: false,
+            lesson: 0,
         }
     }
 
@@ -1490,9 +1513,11 @@ impl World {
                     self.look_again();
                     self.add_message(&format!("Harvest! {} food lies in the fields.", n * 5));
                 }
+                self.look_at_the_geese();
                 self.warn_of_winter();
             }
             Season::Spring => {
+                self.hard_winter = false;
                 let farmers = self.dwarves.iter().filter(|d| matches!(d.job, Job::Farming | Job::Helping)).count().min(3);
                 let capacity = 6 + 2 * farmers;
                 let mut planted = 0;
@@ -2131,6 +2156,10 @@ impl World {
     pub fn bed_count(&self) -> usize { self.how_many(Tile::Bed) }
 
     fn migrant(&mut self) {
+        if self.year >= FROM_YEAR && self.lately_died() >= 2 {
+            self.add_message("Nobody comes. People have heard how many died here.");
+            return;
+        }
         if self.dwarves.len() >= MAX_DWARVES || self.bed_count() <= self.dwarves.len() {
             self.add_message("A migrant looked in, but there is no spare bed.");
             return;
@@ -2506,6 +2535,10 @@ impl World {
             quiet_art: s.quiet_art,
             annals: s.annals,
             ruin: s.ruin,
+            menace: s.menace,
+            menaces: s.menaces,
+            hard_winter: s.hard_winter,
+            lesson: s.lesson.min(5),
         };
         if old {
             // The hill stands as it was. What is below it has been there all along.
@@ -2520,6 +2553,7 @@ impl World {
         w.mend_trouble();
         w.mend_lore();
         w.mend_history();
+        w.mend_menace();
         w.count();
         w.seen_down_to = w.flags.iter().rposition(|f| f & KNOWN != 0).map_or(0, |i| i / LEVEL);
         Ok(w)
@@ -2541,7 +2575,7 @@ impl Serialize for Stored<'_> {
         use serde::ser::SerializeStruct;
         let w = self.0;
         let orders = |stairs: bool| Each(move || w.orders.iter().filter(move |i| w.is_stairs_order(**i as usize) == stairs));
-        let mut o = s.serialize_struct("Saved", 53)?;
+        let mut o = s.serialize_struct("Saved", 57)?;
         o.serialize_field("version", &SAVE_VERSION)?;
         o.serialize_field("map", &w.map[..LEVEL].iter().map(|t| t.glyph()).collect::<String>())?;
         o.serialize_field("marks", &orders(false))?;
@@ -2595,6 +2629,10 @@ impl Serialize for Stored<'_> {
         o.serialize_field("quiet_art", &w.quiet_art)?;
         o.serialize_field("annals", &w.annals)?;
         o.serialize_field("ruin", &w.ruin)?;
+        o.serialize_field("menace", &w.menace)?;
+        o.serialize_field("menaces", &w.menaces)?;
+        o.serialize_field("hard_winter", &w.hard_winter)?;
+        o.serialize_field("lesson", &w.lesson)?;
         o.end()
     }
 }

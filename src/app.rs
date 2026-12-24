@@ -33,6 +33,8 @@ mod gate;
 mod gallery;
 #[path = "app/book.rs"]
 mod book;
+#[path = "app/lesson.rs"]
+mod lesson;
 
 const STATE_KEY: &str = "fortress";
 /// The fortresses that fell or were abandoned.
@@ -80,7 +82,7 @@ const ADVICE: [(&str, &str); 6] = [
     ("Things", "What is dug lies there until somebody carries it to a store. Only what is in the stores can be used. Food that lies about goes bad."),
     ("Winter", "Nothing grows, everybody eats half as much again, and each hearth burns a log a day. In autumn the map says what it will take. Without a fire people freeze. From level 3 down it is never cold."),
     ("The trader", "Comes on the eighth day of every autumn and stays for twelve. Trinkets and picks are worth the most."),
-    ("Trouble", "From the second year on, hungry people come to the gate, and slagbacks come up out of open caves and eat metal. Strong doors and traps slow them down, guards (D, then 8) fight, with a spear if there is one."),
+    ("Trouble", "From year 2 on, hungry people come to the gate and slagbacks come out of open caves. From year 3 on they come in numbers, and some winters are hard. You are told days before. Guards (D, then 8), spears, traps and strong doors help."),
     ("People", "Spare beds bring newcomers. D and Enter show who somebody is, and what is on their mind."),
 ];
 
@@ -114,6 +116,8 @@ enum Page {
     Gate,
     /// Carvings, songs and things with a name.
     Art,
+    /// Who is coming, or what winter.
+    Warning,
 }
 
 pub struct App {
@@ -170,6 +174,22 @@ pub struct App {
     old_book: Option<Book>,
     leaf: usize,
     shelf: ListState,
+    /// The page about somebody was opened from the map.
+    from_map: bool,
+    /// How many beds there were before the lesson about them.
+    beds: usize,
+    /// Which dangers have been shown: somebody on the way, a hard winter.
+    told: (bool, bool),
+    /// When the last lesson was over.
+    taught: u32,
+    /// Backspace has been pressed once in a lesson.
+    leaving: bool,
+    /// Where the cursor was left on somebody.
+    met: (usize, usize, usize),
+    /// The warning that is open is about the winter.
+    of_winter: bool,
+    /// A warning that came while another page was open: of the winter, or of somebody.
+    untold: Option<bool>,
     /// You want to answer the story later.
     put_off: bool,
     /// The stores can't pay for the answer just tried.
@@ -191,7 +211,7 @@ impl App {
             store,
             trng,
             world,
-            page: Page::Help,
+            page: Page::Map,
             cx: MAP_W / 2,
             cy: 8,
             cz: 0,
@@ -224,6 +244,14 @@ impl App {
             old_book: None,
             leaf: 0,
             shelf: ListState::default(),
+            from_map: false,
+            beds: 0,
+            told: (false, false),
+            taught: 0,
+            leaving: false,
+            met: (0, 0, 0),
+            of_winter: false,
+            untold: None,
             put_off: false,
             short: false,
             came_of_it: None,
@@ -257,6 +285,7 @@ impl App {
                     self.last_save_tick = w.tick;
                     self.in_legends = w.is_over();
                     self.world = w;
+                    self.told = self.dangers();
                     self.page = Page::Map;
                     self.dwarf = 0;
                     self.cz = 0;
@@ -279,7 +308,10 @@ impl App {
         }
         if self.world.is_nowhere() {
             self.world = World::new(fresh_seed(&mut self.trng));
-            self.page = Page::Help;
+            self.page = Page::Map;
+            if self.legends.as_ref().is_none_or(|l| l.is_empty()) {
+                self.first_lesson();
+            }
         }
         self.draw();
     }
@@ -306,7 +338,7 @@ impl App {
 
     pub fn on_tick(&mut self) {
         // Reading the help or an unstarted game costs no time.
-        if self.paused || self.world.is_over() || matches!(self.page, Page::Help | Page::Tale | Page::Trade | Page::Gate) {
+        if self.paused || self.world.is_over() || matches!(self.page, Page::Help | Page::Tale | Page::Trade | Page::Gate | Page::Warning) || (self.world.lesson == 1 && self.world.tick == 0) {
             return;
         }
         self.status_ms = self.status_ms.saturating_add(self.interval_ms());
@@ -321,6 +353,24 @@ impl App {
                 self.sound_alarm();
                 break;
             }
+            self.follow_lesson();
+            let now = self.dangers();
+            let news = (now.0 && !self.told.0, now.1 && !self.told.1);
+            self.told = now;
+            if news.0 || news.1 {
+                if self.page == Page::Map {
+                    self.open_warning(news.1);
+                    break;
+                }
+                self.untold = Some(news.1);
+            }
+            if self.page == Page::Map {
+                if let Some(winter) = self.untold.take() {
+                    // It came while another page was open.
+                    self.open_warning(winter);
+                    break;
+                }
+            }
             if !asked && self.world.at_the_gate().is_some() && self.page == Page::Map {
                 self.open_gate();
                 break;
@@ -331,13 +381,14 @@ impl App {
                 break;
             }
             self.put_off &= self.world.tale().is_some();
-            if self.world.tale().is_some() && !self.put_off && self.page == Page::Map {
+            if self.world.tale().is_some() && !self.put_off && self.world.lesson == 0 && self.page == Page::Map {
                 // Something is happening, and it waits for you.
                 self.choice = 0;
                 self.page = Page::Tale;
                 break;
             }
         }
+        self.stay_with_them();
         self.dirty = true;
         if self.world.tick.saturating_sub(self.last_save_tick) >= AUTOSAVE_TICKS {
             self.save_if_dirty();
@@ -404,7 +455,11 @@ impl App {
             return Action::Stay;
         }
         match self.page {
-            Page::Map => return self.key_map(key, asked),
+            Page::Map => {
+                let a = self.key_map(key, asked);
+                self.follow_lesson();
+                return a;
+            }
             Page::Dwarves => self.key_dwarves(key),
             Page::Detail => self.key_detail(key),
             Page::Build => self.key_build(key),
@@ -417,6 +472,7 @@ impl App {
             Page::Trade => self.key_trade(key),
             Page::Gate => self.key_gate(key),
             Page::Art => self.key_art(key),
+            Page::Warning => self.page = Page::Map,
             Page::Help => {
                 match key {
                     Key::Right | Key::Down => self.help_page = (self.help_page + 1).min(2),
@@ -426,6 +482,7 @@ impl App {
                 }
             }
         }
+        self.follow_lesson();
         Action::Stay
     }
 
@@ -434,6 +491,8 @@ impl App {
         self.remember_it();
         self.in_legends = false;
         self.put_off = false;
+        self.untold = None;
+        self.told = (false, false);
         let best = self.world.best;
         self.world = World::nowhere(0);
         let old = self.old_place();
@@ -442,7 +501,7 @@ impl App {
         self.dirty = true;
         self.last_save_tick = 0;
         self.save_if_dirty();
-        self.page = Page::Help;
+        self.page = Page::Map;
         self.dwarf = 0;
         self.paused = false;
         self.corner = None;
@@ -466,15 +525,22 @@ impl App {
     }
 
     fn key_map(&mut self, key: Key, restart_asked: bool) -> Action {
+        let leaving = std::mem::take(&mut self.leaving);
         match key {
             k if k.is_back() && self.corner.is_some() => {
                 self.corner = None;
                 self.status = "Never mind.".into();
             }
+            k if k.is_back() && self.world.lesson > 0 && !leaving => {
+                self.leaving = true;
+                self.status = "Backspace once more saves and leaves.".into();
+            }
             k if k.is_back() => {
                 self.save_if_dirty();
                 return Action::Leave;
             }
+            // Pressed twice: nobody wants to call off their first order.
+            Key::Enter if self.world.lesson == 2 && self.world.who(self.here()).is_none() => self.go_to_dwarf(),
             Key::Up => self.cy = self.cy.saturating_sub(1),
             Key::Down => self.cy = (self.cy + 1).min(MAP_H - 1),
             Key::Left => self.cx = self.cx.saturating_sub(1),
@@ -482,6 +548,11 @@ impl App {
             Key::F(1) => self.open_help(),
             Key::F(2) => self.look(-1),
             Key::F(3) => self.look(1),
+            Key::Enter if self.corner.is_none() && self.world.who(self.here()).is_some() => {
+                self.dwarf = self.world.who(self.here()).unwrap_or(0);
+                self.from_map = true;
+                self.page = Page::Detail;
+            }
             Key::Enter => self.mark(),
             Key::Char(c) => match c.to_ascii_lowercase() {
                 'm' => self.mark(),
@@ -511,6 +582,8 @@ impl App {
                     if self.world.tale().is_some() {
                         self.choice = 0;
                         self.page = Page::Tale;
+                    } else if self.world.menace().is_some() || self.world.warning_of_winter().is_some() {
+                        self.open_warning(self.world.menace().is_none());
                     } else {
                         self.status = "Nobody is waiting for an answer.".into();
                     }
@@ -600,6 +673,7 @@ impl App {
         let w = &self.world;
         let n = w.dwarves.len();
         let i = w.who(self.here()).map_or(self.dwarf, |i| i + 1) % n.max(1);
+        let i = self.digger().filter(|_| (1..=3).contains(&w.lesson)).unwrap_or(i);
         let Some(d) = w.dwarves.get(i) else { return };
         if self.too_soon() {
             return;
@@ -653,7 +727,7 @@ impl App {
                 self.dirty = true;
                 self.status = "Order called off.".into();
             }
-            _ => self.status = "Only rock can be dug, and what is in it.".into(),
+            _ => self.status = "Nothing to dig here. B builds, G cuts stairs down.".into(),
         }
     }
 
@@ -663,7 +737,10 @@ impl App {
             k if k.is_back() => self.page = Page::Map,
             Key::Up => self.dwarf = self.dwarf.saturating_sub(1),
             Key::Down => self.dwarf = (self.dwarf + 1).min(n.saturating_sub(1)),
-            Key::Enter if n > 0 => self.page = Page::Detail,
+            Key::Enter if n > 0 => {
+                self.from_map = false;
+                self.page = Page::Detail;
+            }
             Key::Char(c @ '1'..='8') => self.give_job(c),
             Key::Char('c' | 'C') => self.show_dwarf(),
             _ => {}
@@ -680,6 +757,12 @@ impl App {
 
     fn key_detail(&mut self, key: Key) {
         match key {
+            k if self.from_map && (k.is_back() || k == Key::Enter) => {
+                self.page = Page::Map;
+                if self.world.lesson > 0 {
+                    self.to_bed_floor();
+                }
+            }
             k if k.is_back() => self.page = Page::Dwarves,
             Key::Up => self.dwarf = self.dwarf.saturating_sub(1),
             Key::Down => self.dwarf = (self.dwarf + 1).min(self.world.dwarves.len().saturating_sub(1)),
@@ -815,6 +898,7 @@ impl App {
                 Page::Trade => self.draw_trade(),
                 Page::Gate => self.draw_gate(),
                 Page::Art => self.draw_art(),
+                Page::Warning => self.draw_warning(),
             }
         }
         self.screen.flush();
@@ -926,7 +1010,8 @@ impl App {
         let w = &self.world;
         let lh = s.line_height(GlyphStyle::Small) - 3;
         let ((_, top), (_, bottom)) = s.content_area();
-        let (y, bottom) = (top as isize + 3 * lh, bottom as isize + 2);
+        let teach = if self.world.lesson > 0 { lesson::BOX } else { 0 };
+        let (y, bottom) = (top as isize + 3 * lh, bottom as isize + 2 - teach);
 
         // The picture first: it is many small pieces, and text costs each of them a little.
         let (width, height) = (s.size().x as i32, (bottom - y) as i32);
@@ -979,6 +1064,9 @@ impl App {
         let level = if self.cz == 0 { "The hill".to_string() } else { format!("Level {}", self.cz) };
         s.text_right(Point::new(s.size().x - 5, 4), 60, GlyphStyle::Regular, &level);
         s.footer(&self.hint());
+        if teach > 0 {
+            self.draw_lesson(bottom + 2);
+        }
 
         // The stores, each with its sign.
         let r = &w.resources;
@@ -1011,7 +1099,13 @@ impl App {
             (None, None) => format!("Score {} · every goal met", w.fortress_score()),
             (None, Some(g)) => format!("Score {} · {}", w.fortress_score(), g.text),
         });
-        line(if self.status.is_empty() { w.messages().back().map_or("", |m| m.as_str()) } else { &self.status });
+        // Whoever is on the way matters more than the news.
+        let coming = w.menace_line().filter(|_| self.status.is_empty());
+        line(match &coming {
+            Some(l) => l,
+            None if self.status.is_empty() => w.messages().back().map_or("", |m| m.as_str()),
+            None => &self.status,
+        });
     }
 
     /// What is under the cursor, and what can be done about it.
@@ -1022,7 +1116,7 @@ impl App {
             return "Arrows: other corner · ⏎ dig all of it · Backspace no".into();
         }
         if let Some(d) = w.who(i) {
-            return format!("{}, {}: {} · D dwarves", d_name(w, d), w.dwarves[d].mood(), lower(&w.doing(d)));
+            return format!("{}, {}: {} · ⏎ meet them", d_name(w, d), w.dwarves[d].mood(), lower(&w.doing(d)));
         }
         if let Some(f) = w.foe_at(i) {
             let who = match (f.kin, f.chief) {
@@ -1112,7 +1206,7 @@ impl App {
         let w = &self.world;
         let Some(d) = w.dwarves.get(self.dwarf) else { return };
         let top = s.header(&format!("{}, {}", d.name(), d.mood()));
-        let bottom = s.footer(JOB_KEYS);
+        let bottom = s.footer(if self.world.lesson > 0 { "Backspace: back to the map" } else { JOB_KEYS });
         let right = s.size().x - 6;
         let small = s.line_height(GlyphStyle::Small);
         s.frame(Point::new(6, top + 4), Point::new(61, top + 59), 2);
@@ -1170,7 +1264,7 @@ impl App {
         let s = &self.screen;
         let w = &self.world;
         let top = s.header(&format!("Build here: {}", w.looks_like(self.here()).name().to_lowercase()));
-        let bottom = s.footer("↑↓ pick · ⏎ build · Backspace back");
+        let bottom = s.footer(if w.lesson == 4 { "⏎ build the bed · Backspace back" } else { "↑↓ pick · ⏎ build · Backspace back" });
         let items: Vec<String> = BUILD_OPTIONS
             .iter()
             .map(|t| match build_cost(*t) {
@@ -1198,7 +1292,7 @@ impl App {
             Some(Tile::Gate) => "Goes on bare floor or in place of a door. Your people have the key. Others have to break it.",
             Some(Tile::Trap) => "Closes on whoever comes in, once. Somebody sets it again. Your people know where it is.",
             Some(Tile::Carving) => "Somebody carves what they remember best there, when they have time. A shows it.",
-            Some(Tile::Hearth) => "Keeps everybody within eight steps warm in winter. It burns a log a day.",
+            Some(Tile::Hearth) => "Keeps everybody within eight steps warm in winter. It burns a log a day, two in a hard winter.",
             _ => "Leaves bare floor. You get nothing back.",
         };
         s.para(y + 2, bottom, GlyphStyle::Regular, about);
@@ -1207,7 +1301,7 @@ impl App {
     fn draw_log(&mut self) {
         let s = &self.screen;
         let top = s.header("Daily news");
-        let bottom = s.footer("↑ older  ↓ newer  L chronicle  Backspace back");
+        let bottom = s.footer("↑ older  ↓ newer  L the book  Backspace back");
         let lh = s.line_height(GlyphStyle::Regular);
         let rows = (((bottom - top) / lh).max(1)) as usize;
         let msgs = self.world.messages();
@@ -1306,7 +1400,7 @@ impl App {
             ("X", "trade, when somebody is at the gate"),
             ("L", "the book so far, news, old fortresses"),
             ("A", "art: carvings, songs, things with a name"),
-            ("T", "answer whoever is waiting"),
+            ("T", "answer whoever waits, see dangers"),
             ("Space", "stop time, or let it run"),
             ("F", "faster: x4, x12, back to x1"),
             ("N", "abandon this fortress, start another"),

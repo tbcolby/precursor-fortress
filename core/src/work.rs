@@ -2,7 +2,7 @@
 //! that make things of things, what should always be in the stores, and what people do first.
 
 use crate::path::step;
-use crate::winter::{MEAL, WINTER_MEAL};
+use crate::winter::MEAL;
 use crate::world::{gain, spend, CELLS, LEVEL, SKILL_MAX};
 use crate::{Activity, Errand, Job, Progress, Resources, Season, Tile, World};
 use serde::{Deserialize, Serialize};
@@ -386,7 +386,7 @@ impl World {
 
     /// One meal. More when it is cold.
     pub(crate) fn eat(&mut self) {
-        let mut n = if self.season == Season::Winter { WINTER_MEAL } else { MEAL };
+        let mut n = if self.season == Season::Winter { self.winter_meal() } else { MEAL };
         let some = n.min(self.resources.food);
         spend(&mut self.resources.food, some);
         n -= some;
@@ -533,7 +533,9 @@ impl World {
         if self.wants_coat(i) && self.go_to_stores(i) {
             return;
         }
-        let own = self.dwarves[i].job.labor();
+        // The very first order of all comes before everything: whoever gave it is watching.
+        let first = self.dug == 0 && self.marked_count() > 0 && !self.dwarves.iter().any(|d| d.job == Job::Mining || matches!(d.errand, Errand::Dig(_)));
+        let own = self.dwarves[i].job.labor().or(Some(Labor::Dig).filter(|_| first && self.dwarves[i].job == Job::Helping));
         let again = self.dwarves[i].rest == 1;
         // Their own work first, then what comes first for the fortress.
         for k in self.dwarves[i].tried as usize..=LABORS.len() {

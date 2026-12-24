@@ -7,6 +7,7 @@ pub mod draw;
 pub mod history;
 pub mod life;
 pub mod lore;
+pub mod menace;
 pub mod mind;
 pub mod pack;
 pub mod path;

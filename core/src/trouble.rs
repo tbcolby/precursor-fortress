@@ -6,6 +6,7 @@
 
 use crate::deep::BOTTOM;
 use crate::life::apart;
+use crate::menace::FROM_YEAR;
 use crate::mind::{Want, What, Why, FRIENDS};
 use crate::path::step;
 use crate::winter::{Harm, GATE};
@@ -67,6 +68,9 @@ pub struct Foe {
     /// Food on their back, or metal in its belly.
     #[serde(default)]
     pub load: u8,
+    /// After people.
+    #[serde(default)]
+    pub after: bool,
     #[serde(default)]
     pub route: String,
 }
@@ -124,6 +128,11 @@ pub struct Fray {
     /// Which level it came from.
     #[serde(default)]
     pub from: u8,
+    /// When the metal is gone they go for people, and whether they have.
+    #[serde(default)]
+    pub hunts: bool,
+    #[serde(default)]
+    pub hunted: bool,
     /// How it began is in the chronicle already.
     #[serde(default)]
     pub told: bool,
@@ -208,20 +217,28 @@ impl World {
         }
         self.band.next = self.band.next.saturating_sub(1).max(1);
         self.band.below = self.band.below.saturating_sub(1).max(1);
-        if !self.foes.is_empty() || self.fray.is_some() {
+        if self.they_draw_near() || !self.foes.is_empty() || self.fray.is_some() {
             return;
         }
         if self.band.next == 1 {
             if self.dwarves.len() < 4 || self.trader.is_some() || self.tale().is_some() {
                 self.band.next = 5;
             } else {
-                self.band.next = 100 + self.below(100) as u16;
+                self.band.next = if self.year < FROM_YEAR { 100 + self.below(100) as u16 } else { 70 + self.below(60) as u16 };
                 self.gleaners();
             }
         } else if self.band.below == 1 {
             self.band.below = 6;
-            if self.has_found_any_cave() && self.resources.metal + self.resources.ore >= 8 && self.dwarves.len() >= 4 && self.slagback() {
-                self.band.below = 130 + self.below(130) as u16;
+            let now = self.year < FROM_YEAR;
+            let worth_it = if now { self.resources.metal + self.resources.ore >= 8 && self.dwarves.len() >= 4 } else { self.dwarves.len() >= 2 };
+            if self.has_found_any_cave() && worth_it {
+                if !(if now { self.slagbacks(1) } else { self.way_up().is_some() }) {
+                    return;
+                }
+                if !now {
+                    self.threaten(Kin::Slagback, self.how_many_come());
+                }
+                self.band.below = if self.year < FROM_YEAR { 130 + self.below(130) as u16 } else { 65 + self.below(50) as u16 };
             }
         }
     }
@@ -229,7 +246,7 @@ impl World {
     /// Days since the fortress was founded, within the first year.
     fn today(&self) -> u16 { self.season as u16 * crate::DAYS_PER_SEASON as u16 + self.day as u16 }
 
-    fn foe(kin: Kin, at: usize, health: u8, aim: Aim) -> Foe { Foe { kin, at: at as u16, health, aim, chief: false, load: 0, route: String::new() } }
+    fn foe(kin: Kin, at: usize, health: u8, aim: Aim) -> Foe { Foe { kin, at: at as u16, health, aim, chief: false, load: 0, after: false, route: String::new() } }
 
     fn gleaners(&mut self) {
         let n = 2 + (self.fortress_score() / 2500).min(2) + (self.band.visits / 3).min(1) as u32;
@@ -264,11 +281,10 @@ impl World {
         self.add_message(&format!("{who} is at the gate with hungry people. Press T."));
     }
 
-    fn slagback(&mut self) -> bool {
-        // Out of a cave that has a way up. A strong door does not count: it can be broken.
+    /// Somewhere in a cave that has a way up. A strong door does not count: it can be broken.
+    fn way_up(&mut self) -> Option<usize> {
         let deep: Vec<u16> = (LEVEL..CELLS).filter(|&c| matches!(self.tile(c), Tile::Cave | Tile::Road) && self.is_known(c) && c / LEVEL != crate::history::RUIN).map(|c| c as u16).collect();
         let far = |w: &World, c: usize| w.dwarves.iter().all(|d| apart(d.at(), c).is_none_or(|n| n > 8));
-        let mut at = None;
         for _ in 0..4 {
             if deep.is_empty() {
                 break;
@@ -278,23 +294,42 @@ impl World {
                 continue;
             }
             let mut finder = std::mem::take(&mut self.finder);
-            let up = finder.route(self.cells(), c, |c| c < LEVEL);
+            // To where people live, not only to the last stairs.
+            let up = finder.route(self.cells(), c, |c| c < LEVEL && matches!(self.tile(c), Tile::Grass | Tile::Store));
             self.finder = finder;
             // One long look a day is enough.
-            at = up.map(|_| c);
-            break;
+            return up.map(|_| c);
         }
-        let Some(at) = at else { return false };
+        None
+    }
+
+    /// They come up. False if there is no way today.
+    pub(crate) fn slagbacks(&mut self, n: u8) -> bool {
+        let Some(at) = self.way_up() else { return false };
         let z = (at / LEVEL).min(BOTTOM) as u8;
-        // Where there is much to smell, there may be two.
-        let two = self.year >= 4 && self.fortress_score() >= 3000 && self.below(2) == 0;
         let health = 140 + (self.year.min(10) * 8) as u8;
-        self.foes.push(World::foe(Kin::Slagback, at, health, Aim::In));
-        if two {
-            self.foes.push(World::foe(Kin::Slagback, at, health - 40, Aim::In));
+        for k in 0..n {
+            self.foes.push(World::foe(Kin::Slagback, at, health - 40 * (k > 0) as u8, Aim::In));
         }
-        self.fray = Some(Fray { from: z, ..Fray::new(Kin::Slagback, 1 + two as u8) });
-        self.add_message(&if two { format!("Two slagbacks are coming up from level {z}. They smell metal.") } else { format!("A slagback is coming up from level {z}. It smells metal.") });
+        self.fray = Some(Fray { from: z, hunts: self.year >= FROM_YEAR, ..Fray::new(Kin::Slagback, n) });
+        self.add_message(&if n > 1 { format!("{} slagbacks are coming up from level {z}. They smell metal.", capital(&count(n as u32))) } else { format!("A slagback is coming up from level {z}. It smells metal.") });
+        true
+    }
+
+    /// The gleaners, all of them, and this time they don't ask.
+    pub(crate) fn gleaners_break_in(&mut self, n: u8) -> bool {
+        let mut near: Vec<usize> = (0..4 * crate::MAP_W).filter(|&c| self.tile(c) == Tile::Grass && self.who(c).is_none()).collect();
+        near.sort_by_key(|&c| apart(c, GATE));
+        for (k, at) in near.into_iter().take(n as usize).enumerate() {
+            let mut f = World::foe(Kin::Gleaner, at, 60, Aim::In);
+            f.chief = k == 0;
+            self.foes.push(f);
+        }
+        if self.foes.is_empty() {
+            return false;
+        }
+        self.fray = Some(Fray::new(Kin::Gleaner, self.foes.len() as u8));
+        self.add_message(&format!("{} is back with the others. They are coming in!", self.chief()));
         true
     }
 
@@ -349,6 +384,13 @@ impl World {
         let guards = self.guards() as i32;
         let odds = (45 - self.band.temper as i32 / 2 - guards * 12).clamp(10, 90) as u32;
         let how = if told { format!("{who} was sent away with nothing.") } else { format!("{who} waited at the gate for three days, and nobody came.") };
+        if self.year >= FROM_YEAR && self.band.temper <= -40 && self.menace.is_none() {
+            self.foes.iter_mut().for_each(|f| f.aim = Aim::Out);
+            let line = format!("{how} The next time they would not ask, {who} said.");
+            self.write_down(line.clone());
+            self.threaten(Kin::Gleaner, (self.foes.len() as u8 + 1 + (self.year / 3) as u8).min(8));
+            return line;
+        }
         let line = if self.below(100) < odds {
             self.foes.iter_mut().for_each(|f| f.aim = Aim::In);
             self.fray = Some(Fray::new(Kin::Gleaner, self.foes.len() as u8));
@@ -401,7 +443,8 @@ impl World {
                     continue;
                 }
             }
-            if self.tick % self.foes[n].kin.pace() == 0 {
+            // After people they run.
+            if self.tick % self.foes[n].kin.pace() == 0 || self.hunting(n) {
                 self.foe_walks(n);
             }
         }
@@ -464,10 +507,21 @@ impl World {
         let goals = match (aim, kin) {
             (Aim::Out, Kin::Gleaner) => (0..crate::MAP_W as u16).filter(|c| self.tile(*c as usize) == Tile::Grass).collect(),
             (Aim::Out, Kin::Slagback) => (LEVEL..CELLS).filter(|&c| matches!(self.tile(c), Tile::Cave | Tile::Road) && self.is_known(c) && c / LEVEL != crate::history::RUIN).map(|c| c as u16).collect(),
+            _ if self.hunting(n) => self.near_people(),
             _ => self.wanted(kin),
         };
         if goals.contains(&at) {
-            return if aim == Aim::Out { self.away(n) } else { self.help_themselves(n) };
+            return match aim {
+                Aim::Out => self.away(n),
+                // It strikes at whoever is there: see `strike`.
+                _ if self.hunting(n) => {}
+                _ => self.help_themselves(n),
+            };
+        }
+        if goals.is_empty() && aim == Aim::In && self.fray.as_ref().is_some_and(|f| f.hunts) && !self.hunting(n) {
+            // Nothing to eat here.
+            self.starts_to_hunt(n);
+            return;
         }
         if goals.is_empty() && aim == Aim::In {
             self.foes[n].aim = Aim::Out;
@@ -546,9 +600,28 @@ impl World {
         }
         self.foes[n].load += got as u8;
         if got == 0 || self.foes[n].load >= most || kin == Kin::Gleaner {
-            self.foes[n].aim = Aim::Out;
+            if self.fray.as_ref().is_some_and(|f| f.hunts) {
+                self.starts_to_hunt(n);
+            } else {
+                self.foes[n].aim = Aim::Out;
+            }
         }
     }
+
+    /// It is done with the metal, and there are people.
+    fn starts_to_hunt(&mut self, n: usize) {
+        self.foes[n].after = true;
+        self.foes[n].route.clear();
+        if let Some(f) = self.fray.as_mut().filter(|f| !f.hunted) {
+            f.hunted = true;
+            f.turns = f.turns.min(100);
+            self.add_message("There is no more metal for them. Now they go for people!");
+        }
+    }
+
+    fn hunting(&self, n: usize) -> bool { self.foes[n].after && self.foes[n].aim == Aim::In }
+
+    fn near_people(&self) -> Vec<u16> { self.dwarves.iter().flat_map(|d| World::around(d.at())).filter(|&c| self.foe_open(c)).map(|c| c as u16).collect() }
 
     /// Gone, with whatever they have.
     fn away(&mut self, n: usize) {
@@ -649,6 +722,11 @@ impl World {
         let (odds, hurt) = if kin == Kin::Gleaner { (45, 4 + self.below(6)) } else { (60, 10 + self.below(12)) };
         if self.below(100) < odds - skill {
             self.is_struck(i, kin, hurt as u8);
+            if self.dwarves[i].health == 0 && self.hunting(n) {
+                // It has had what it came for.
+                self.foes[n].aim = Aim::Out;
+                self.foes[n].route.clear();
+            }
         }
     }
 
@@ -892,6 +970,9 @@ impl World {
             (n, Kin::Gleaner) => format!(" {they} got away with {n} {what}."),
             (n, _) => format!(" {they} ate {n} {what} and went back down."),
         });
+        if f.hunted {
+            line.push_str(" When there was no more metal, people had to run.");
+        }
         if f.died > 0 {
             line.push_str(&match (many, f.died) {
                 (false, _) => format!(" {they} died here."),
@@ -976,7 +1057,7 @@ impl Fray {
         if who.is_empty() { String::new() } else { format!(" {} fought {}.", all(&who), self.they().1) }
     }
 
-    fn new(kin: Kin, came: u8) -> Fray { Fray { kin, came, took: 0, turns: 0, blows: Vec::new(), caught: 0, broke: 0, ran: 0, died: 0, stayed: Vec::new(), from: 0, told: false } }
+    fn new(kin: Kin, came: u8) -> Fray { Fray { kin, came, took: 0, turns: 0, blows: Vec::new(), caught: 0, broke: 0, ran: 0, died: 0, stayed: Vec::new(), from: 0, hunts: false, hunted: false, told: false } }
 }
 
 /// In a memory: `standing up to the gleaners`
