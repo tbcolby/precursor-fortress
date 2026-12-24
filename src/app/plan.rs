@@ -80,7 +80,7 @@ impl App {
         let right = s.size().x - 6;
         let h = s.line_height(GlyphStyle::Regular) + 5;
         let mut y = s.para(top, bottom, GlyphStyle::Regular, "Whoever has nothing of their own to do takes the first of these that there is. ← moves one up, → down.") + 4;
-        let mut row = |k: usize, y: isize, left: &str, x: isize, text: &str| {
+        let row = |k: usize, y: isize, left: &str, x: isize, text: &str| {
             s.text_in(Point::new(12, y + 2), Point::new(x - 4, y + h), GlyphStyle::Bold, left);
             s.text_in(Point::new(x, y + 2), Point::new(right, y + h), GlyphStyle::Regular, text);
             if k == self.row {
@@ -130,11 +130,11 @@ impl App {
             y = s.para(y + 2, bottom, GlyphStyle::Bold, "There is no place to put things. Press B on bare floor and choose Store.");
         }
         y = s.para(y + 6, bottom, GlyphStyle::Bold, "Made at a workshop") + 2;
-        for r in 0..RECIPES.len() {
+        for (r, recipe) in RECIPES.iter().enumerate() {
             let asked = w.plan.asked[r];
             s.text_in(Point::new(12, y + 2), Point::new(right - 74, y + h + 2), GlyphStyle::Regular, &recipe_text(r));
-            let state = if w.how_many(RECIPES[r].at) == 0 {
-                format!("no {}", RECIPES[r].at.name().to_lowercase())
+            let state = if w.how_many(recipe.at) == 0 {
+                format!("no {}", recipe.at.name().to_lowercase())
             } else if asked > 0 {
                 format!("{asked} to do")
             } else {

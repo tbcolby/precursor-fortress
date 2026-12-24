@@ -11,6 +11,9 @@ impl App {
         if !self.said.is_empty() {
             self.said.clear();
             self.page = Page::Map;
+            if self.world.alarm() {
+                self.sound_alarm();
+            }
             return;
         }
         self.short = false;

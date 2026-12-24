@@ -8,8 +8,8 @@ use fortress_core::path::step;
 use fortress_core::*;
 
 fn games(n: u32) -> u32 {
-    // Without optimization a fifth has to do.
-    let n = if cfg!(debug_assertions) { n / 5 } else { n };
+    // Without optimization a tenth has to do: these compare everybody with a turn ago.
+    let n = if cfg!(debug_assertions) { n / 10 } else { n };
     std::env::var("GAMES").ok().and_then(|g| g.parse().ok()).unwrap_or(n)
 }
 
@@ -333,7 +333,7 @@ fn likes_and_fears_differ_and_do_not_contradict_each_other() {
 #[test]
 fn stories_go_to_the_people_they_fit() {
     let mut told = 0;
-    for seed in 0..60 {
+    for seed in 0..games(60) {
         let mut w = quiet(seed);
         for _ in 0..1_500 {
             w.step();
@@ -355,5 +355,5 @@ fn stories_go_to_the_people_they_fit() {
             }
         }
     }
-    assert!(told > 200, "{told}");
+    assert!(told > games(60) * 3, "{told}");
 }

@@ -10,7 +10,8 @@
 - Standing side by side makes friends, and ends old quarrels. Two who have made up no longer fall out over a little noise.
 - When somebody comes in, time slows to its own pace and the map shows where. `c` goes from one of them to the next.
 - Goals you had already met when their turn came are ticked off quietly. The chronicle used to tell of them as if they had just happened.
-- Two more goals, one more kind of work (setting traps), and less memory while it draws.
+- Whoever learned a fear from a bite is told of that way, and nobody gets over the same fear three times.
+- Two more goals, and one more kind of work (setting traps).
 
 ## 0.6.0: Winter
 

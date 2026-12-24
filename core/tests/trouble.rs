@@ -2,7 +2,7 @@
 mod common;
 
 use common::{check, meddle, Dice};
-use fortress_core::mind::What;
+use fortress_core::mind::{Bond, What, Why};
 use fortress_core::work::Good;
 use fortress_core::*;
 
@@ -321,9 +321,16 @@ fn sprung_traps_are_set_again() {
 
 #[test]
 fn whoever_stays_is_told_of_only_if_it_happened() {
-    let (mut stayed, mut died) = (0, 0);
-    for seed in 0..games(100) {
-        let mut w = World::new(seed);
+    let mut stayed = 0;
+    // It is rare: play until it was seen, and at least a few games.
+    for seed in 0..200 {
+        if seed >= games(100) && stayed > 0 {
+            break;
+        }
+        // Three pairs of friends.
+        let mut s = World::new(seed).to_saved();
+        s.bonds = [(0, 1), (2, 3), (4, 5)].map(|(a, b)| Bond { a, b, warmth: 80, why: Why::Meals, n: 0, mended: false }).to_vec();
+        let mut w = World::from_saved(s).unwrap();
         w.resources.food = 400;
         for i in 0..7 {
             w.set_job(i, Job::Guarding);
@@ -345,9 +352,8 @@ fn whoever_stays_is_told_of_only_if_it_happened() {
             }
         }
         stayed += w.chapters().iter().filter(|c| c.text.contains("would not leave")).count();
-        died += w.chapters().iter().filter(|c| c.text.contains("died fighting the gleaners")).count();
     }
-    assert!(stayed > 0, "{stayed} {died}");
+    assert!(stayed > 0);
 }
 
 #[test]

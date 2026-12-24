@@ -533,7 +533,11 @@ impl World {
         self.remember_by_name(b, what, a, bond.why as u8);
         let line = if friends { format!("{na} and {nb} are friends, {why}.") } else { format!("{na} and {nb} are not speaking, {why}.") };
         self.add_message(&line);
-        self.write_small(line);
+        // Friends who drifted apart a little and are friends again: no news.
+        let start = line.split(',').next().unwrap_or(&line);
+        if !self.chapters().iter().any(|c| c.text.starts_with(start)) {
+            self.write_small(line);
+        }
     }
 
     fn tell_mended(&mut self, a: u8, b: u8, why: Why, n: u8) {
@@ -745,9 +749,15 @@ impl World {
         d.mind.nerve = 0;
         d.happiness = d.happiness.saturating_add(15).min(STAT_MAX);
         let (n, z) = (d.name(), d.z);
+        // Not born with it: something happened, and they still know what.
+        let since = self.dwarves[i].mind.memories.iter().find(|m| m.what == What::NewFear).map(|m| m.n);
         self.remember(i, What::Overcame, 0, fear as u8);
         self.add_message(&format!("{n} is no longer afraid of {}.", fear.text()));
-        self.write_down(match fear {
+        if let Some(from) = since {
+            let place = if from == 0 { "on the hill".to_string() } else { format!("on level {from}") };
+            return self.write_once(format!("{n} had learned to be afraid of {} {place}. It took a while, and then that was over.", fear.text()));
+        }
+        self.write_once(match fear {
             Fear::Deep => format!("{n} was afraid of the deep and went down all the same, again and again. One day, on level {z}, the fear was gone."),
             Fear::Water => format!("{n} was afraid of water and got wet so often that it stopped mattering."),
             Fear::Animals => format!("{n} used to run from everything on more than two legs. Now they look at each other and go on with their day."),
@@ -755,11 +765,21 @@ impl World {
         });
     }
 
+    /// The chronicle tells it the first time.
+    fn write_once(&mut self, line: String) {
+        let start = |s: &str| s.split('.').next().unwrap_or(s).to_string();
+        if !self.chapters().iter().any(|c| start(&c.text) == start(&line)) {
+            self.write_down(line);
+        }
+    }
+
     /// Something bad enough to leave a mark on somebody who feared nothing.
     pub(crate) fn scar(&mut self, i: usize, fear: Fear) {
         let d = &mut self.dwarves[i];
         let likes = matches!((fear, d.mind.likes(Like::Animals), d.mind.likes(Like::Water)), (Fear::Animals, true, _) | (Fear::Water, _, true));
-        if d.mind.fear.is_some() || likes || self.below(3) > 0 {
+        // What they got over once doesn't come back so easily.
+        let over = d.mind.memories.iter().any(|m| m.what == What::Overcame && m.n == fear as u8);
+        if d.mind.fear.is_some() || likes || over || self.below(3) > 0 {
             return;
         }
         let d = &mut self.dwarves[i];
