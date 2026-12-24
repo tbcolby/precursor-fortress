@@ -335,7 +335,7 @@ fn whoever_stays_is_told_of_only_if_it_happened() {
             w.step();
             w.answer(1);
             if w.at_the_gate().is_some() {
-                w.dwarves.iter_mut().for_each(|d| d.health = d.health.min(45));
+                w.dwarves.iter_mut().for_each(|d| d.health = d.health.min(26));
                 w.answer_gate(2);
             }
             if let Some(f) = &w.fray {
@@ -348,4 +348,25 @@ fn whoever_stays_is_told_of_only_if_it_happened() {
         died += w.chapters().iter().filter(|c| c.text.contains("died fighting the gleaners")).count();
     }
     assert!(stayed > 0, "{stayed} {died}");
+}
+
+#[test]
+fn one_of_them_stays_if_there_is_a_bed() {
+    for seed in 0..games(60) {
+        for beds in [true, false] {
+            let mut w = asked(seed, |w| {
+                w.resources.wood = 100;
+                for x in 12..=17 {
+                    if beds {
+                        w.build_at(cell(x, 9, 0), Tile::Bed).ok();
+                    }
+                }
+            });
+            let (people, room) = (w.dwarves.len(), w.bed_count() > w.dwarves.len());
+            let said = w.answer_gate(0).unwrap();
+            assert_eq!(said.contains("asked to stay"), room, "seed {seed}: {said}");
+            assert_eq!(w.dwarves.len(), people + room as usize);
+            check(&w);
+        }
+    }
 }

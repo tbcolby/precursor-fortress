@@ -1,6 +1,6 @@
 # precursor-fortress
 
-A small fortress-building management sim for [Precursor](https://precursor.dev), inspired by Dwarf Fortress (it is not DF and borrows nothing from it). Seven dwarves who like, fear and remember things, a starter fortress with a name of its own, eleven levels of rock below it that nobody has seen, sixteen goals, a trader, twelve stories that ask you to decide something, and a chronicle that writes it all down.
+A small fortress-building management sim for [Precursor](https://precursor.dev), inspired by Dwarf Fortress (it is not DF and borrows nothing from it). Seven dwarves who like, fear and remember things, a starter fortress with a name of its own, eleven levels of rock below it that nobody has seen, eighteen goals, a trader, visitors who mean well or not, twelve stories that ask you to decide something, and a chronicle that writes it all down.
 
 ## How it plays
 
@@ -13,13 +13,16 @@ A small fortress-building management sim for [Precursor](https://precursor.dev),
 - Giant mushrooms grow in the caves. Woodcutters fell them for wood and food if they are nearer than the trees; new ones grow in spring.
 - **Work runs itself.** Everybody has a job: a kind of work that comes first for them (mining, farming, woodcutting, making, carrying), "anything", or rest. Whoever has nothing of their own to do takes the first thing the fortress needs, in the order on the orders page (`o`): farm if food is short, make what is missing, carry, cut wood if wood is short, dig. The same page says how much of six things there should always be.
 - What is dug lies where it fell, the harvest lies in the fields. People carry up to ten at a time to the nearest store or barrel; only what is there counts as in the stores. Without any store it all stays where it is.
-- Five recipes: 3 ore make 2 metal (furnace), 5 food make 8 drinks (still), 3 metal and 1 wood make a good pick (anvil), a bright stone and 1 metal make a trinket (bench), 2 cloth make a coat (bench). A good pick strikes every second tick instead of every third; whoever takes it knows who made it.
-- Sixteen goals, one after another, from "Dig into the rock" to the bottom, level 11. The current one is on the map screen, and the help says how to meet it. The best score is kept from one fortress to the next.
+- Six recipes: 3 ore make 2 metal (furnace), 5 food make 8 drinks (still), 3 metal and 1 wood make a good pick (anvil), a bright stone and 1 metal make a trinket (bench), 2 cloth make a coat (bench), 2 metal and 1 wood make a spear (anvil). A good pick strikes every second tick instead of every third; whoever takes it knows who made it.
+- Eighteen goals, one after another, from "Dig into the rock" to the bottom, level 11. The current one is on the map screen, and the help says how to meet it. The best score is kept from one fortress to the next.
 - **Farming** dwarves work the farm plots and produce food (not in winter); crops are planted each spring and harvested each autumn (5 food per crop). **Woodcutting** dwarves go up to the surface and fell trees for wood; young trees grow each spring. Dwarves walk a tile a tick and work every third tick. Skills improve slowly with use.
 - Needs come first, then the job resumes: dwarves eat when hungry and sleep when tired, and keep the job you gave them.
 - Happiness drifts up or down with their life: food, drink, rest, a bed for everyone, and tables and chairs. Only a dwarf below 35 may throw a tantrum.
-- Build on bare floor: bed, table, chair, door, barrel, still, bench (wood), wall, furnace (stone), anvil (metal), hearth (stone), store (free). Every stock and all furniture count toward the score. The build menu can also take down what is under the cursor; nothing is given back.
+- Build on bare floor: bed, table, chair, door, barrel, still, bench (wood), wall, furnace (stone), anvil (metal), hearth (stone), strong door and trap (metal), store (free). Every stock and all furniture count toward the score. The build menu can also take down what is under the cursor; nothing is given back.
 - **Winter** (30 days of 120): nothing grows, a meal takes 3 food instead of 2, and each hearth burns one wood a day. In autumn and winter the map says what the winter takes and what there is: 9 food for each person and 30 wood for each hearth. People get cold from 0 to 100: slowly indoors, faster in the snow, not at all within 8 steps of a burning hearth or from level 3 down. At 60 (30 outside) they go where it is warm; at 100 they lose health. A coat stops it indoors.
+- **The gleaners** come to the gate from year 2 on, two to five of them, every 100 to 200 days, and ask for food. You give all, half or nothing. What they think of you goes from -100 to 100: +30, +10 or -25. The worse it is, the likelier they come in after a no (45 in 100 at 0, 12 less for each guard). Each carries off up to 12 food. From 40 on they may leave cloth and metal at the gate instead of asking. From 30 on, if they get all they ask for, one stays if there is a spare bed.
+- **Slagbacks** come out of an open cave after ore and metal, every 130 to 260 days if there are at least 8 in the stores, sometimes two at once from year 4 on. Each eats up to 8.
+- **Fights**: guards, and friends of whoever is fighting close by, strike once every 3 ticks. Skill (0 to 20) and a spear decide how often and how hard. Practice alone takes the skill to 8, with somebody else to 14, the rest only comes from fights. Below 20 health people run, unless a friend is still fighting beside them.
 - **The trader** comes on day 8 of every autumn and stays for 12 days. Things have a worth (wood, food, drinks and ore 2, cloth 5, metal 6, bright stones 10, coats 14, picks 16, trinkets 26); what you give counts for four fifths. What you ask for comes next year.
 - When three or more people sit by the fire, about once a week one of them tells a line of the chronicle, word for word, and the others remember it.
 - Food on the ground goes bad, one from each heap every day.
@@ -33,7 +36,7 @@ A small fortress-building management sim for [Precursor](https://precursor.dev),
 - The chronicle (`l`) keeps the founding, the stories, goals, newcomers and deaths by year and season, 60 lines at most. A dwarf's page says what they have dug and felled and what they are known for, and so does their line in the chronicle when they die. A fortress that falls or is abandoned joins the legends under the chronicle (the last 20).
 - The surface follows the seasons: flowers, leaves on the ground, snow. If the cat may stay it walks about on the map, and everybody is a little happier.
 - Resources never exceed 99,999; all stats and skills are clamped.
-- One tick is a second of real time **while the app is in front**; `f` makes it 4 or 12 ticks a second. A day is 10 ticks, a year 120 days. Reading the help and talking to the trader stop the clock. Nothing runs, and no time is made up, while another app has focus.
+- One tick is a second of real time **while the app is in front**; `f` makes it 4 or 12 ticks a second. A day is 10 ticks, a year 120 days. Reading the help and talking to somebody at the gate stop the clock. Nothing runs, and no time is made up, while another app has focus.
 
 ## Keys
 
@@ -41,11 +44,12 @@ A small fortress-building management sim for [Precursor](https://precursor.dev),
 |---|---|
 | Map | Arrows move the cursor; `,` and `.` (or F2 and F3) one level up or down; `m` or Enter mark/unmark dig; `r` mark a block; `g` stairs down; `b` build; `d` dwarves; `c` go to the next dwarf; `l` chronicle; `t` the story that is waiting; `o` orders; `i` stores; `x` trade; `s` smelt once more; `w` brew once more; Space pause; `f` speed; `n` twice to start over; `?` or F1 help; Backspace or F4 leave |
 | Block | Arrows to the other corner, Enter or `r` mark all of it (or call it off if all is marked), Backspace never mind |
-| Dwarves | Up/Down pick, `1` to `7` give a job, Enter detail, `c` show on the map, Backspace or F4 back |
-| Dwarf detail | Up/Down next dwarf; `1` idle, `2` mining, `3` farming, `4` woodcutting, `5` making, `6` carrying, `7` anything; Backspace or F4 back |
+| Dwarves | Up/Down pick, `1` to `8` give a job, Enter detail, `c` show on the map, Backspace or F4 back |
+| Dwarf detail | Up/Down next dwarf; `1` idle, `2` mining, `3` farming, `4` woodcutting, `5` making, `6` carrying, `7` anything, `8` guarding; Backspace or F4 back |
 | Build | Up/Down pick, Enter build at the cursor or take down what is there, Backspace or F4 back |
 | Orders | Up/Down pick, Left/Right move a kind of work up or down, or keep less or more; `i` stores; Backspace or F4 back |
 | Stores | Up/Down pick, Enter ask for one more, `o` orders, Backspace or F4 back |
+| Gate | `1` give all, `2` half, `3` nothing, or Up/Down and Enter; Backspace later, `t` opens it again |
 | Trade | Up/Down pick, Left give, Right take, Enter shake hands, `n` more of it next year, Backspace or F4 back |
 | Story | Up/Down pick, Enter choose, `1` or `2` choose at once, Backspace or F4 later |
 | Chronicle, daily news | Up/Down scroll, `l` switches between the two, Backspace or F4 back |
@@ -82,6 +86,7 @@ core/src/world.rs     the hill, dwarves, economy, calendar, orders, save format
 core/src/deep.rs      what is under the hill, made from one number
 core/src/life.rs      animals and water
 core/src/path.rs      finding a way
+core/src/trouble.rs   gleaners, slagbacks, doors, traps, guards
 core/src/winter.rs    cold, fire, the trader, evenings
 core/src/work.rs      goods, carrying, workshops, what comes first
 core/src/mind.rs      likes, fears, bonds, memories, free time, graves
@@ -94,6 +99,7 @@ core/examples/        pictures of the map, memory use, a fortress that plays its
 src/main.rs, app.rs   GAM registration, key mapping, screens, saving
 src/app/plan.rs       the pages about work and stores
 src/app/trade.rs      the page with the trader
+src/app/gate.rs       the page with whoever is at the gate
 ```
 
 ## Author

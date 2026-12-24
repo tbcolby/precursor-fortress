@@ -99,7 +99,7 @@ impl App {
                 Some(t) => format!("have {all}, {t}"),
                 None => format!("have {all}"),
             };
-            row(LABORS.len() + k, y, &format!("{} {}", w.target(*good), good.name()), 132, &text);
+            row(LABORS.len() + k, y, &good.amount(w.target(*good)), 132, &text);
             y += h;
         }
     }

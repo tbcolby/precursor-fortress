@@ -1,4 +1,5 @@
 //! Plays a fortress by itself and prints its chronicle and who the people have become: `years SEED YEARS`.
+//! What kind of player it is depends on the seed: careful, generous without a guard, or hard on beggars.
 //! NEWS=1 prints the daily news as well, SAVE=path keeps the fortress, YEARLY=1 sums up each year, TICKS=n stops there.
 use fortress_core::work::Good;
 use fortress_core::{cell, xyz, Job, Season, Tile, World, LEVEL, LEVELS};
@@ -37,13 +38,14 @@ fn trade(w: &mut World) {
 }
 
 /// What a sensible player does now and then.
-fn play(w: &mut World) {
+fn play(w: &mut World, kind: u32) {
     let t = w.tick as usize;
     if t % 40 == 0 {
         for i in 0..w.dwarves.len() {
             let job = [Job::Mining, Job::Helping, Job::Farming, Job::Helping, Job::Helping, Job::Mining, Job::Helping, Job::Guarding][i % 8];
             // Two at the door from the second year on.
-            let job = if w.year > 1 && i == 4 { Job::Guarding } else { job };
+            let job = if w.year > 1 && i == 4 && kind == 0 { Job::Guarding } else { job };
+            let job = if kind == 1 && job == Job::Guarding { Job::Helping } else { job };
             w.set_job(i, job);
         }
         // Before the snow there should be enough for everybody.
@@ -58,7 +60,7 @@ fn play(w: &mut World) {
         // Strong doors to the hill, and traps behind them.
         for (x, tile) in [(19, Tile::Gate), (20, Tile::Gate), (19, Tile::Trap), (20, Tile::Trap)] {
             let i = cell(x, if tile == Tile::Gate { 6 } else { 5 }, 0);
-            if w.resources.metal >= 8 && matches!(w.tile(i), Tile::Door | Tile::Floor) {
+            if w.resources.metal >= 8 && (kind == 0 || (kind == 2 && tile == Tile::Trap)) && matches!(w.tile(i), Tile::Door | Tile::Floor) {
                 w.build_at(i, tile).ok();
             }
         }
@@ -79,7 +81,12 @@ fn play(w: &mut World) {
     // Whoever has plenty gives.
     if let Some((_, _, want)) = w.at_the_gate().filter(|_| t % 15 == 0) {
         let plenty = w.resources.food > want * 3;
-        let choice = if plenty { 0 } else { 1 + (w.band.visits as usize) % 2 };
+        let choice = match kind {
+            2 => 2,
+            _ if plenty => 0,
+            1 => 1,
+            _ => 1 + (w.band.visits as usize) % 2,
+        };
         w.answer_gate(choice);
     }
     if w.tale().is_some() && t % 30 == 0 {
@@ -93,11 +100,16 @@ fn main() {
     let set = |n: &str| std::env::var(n).is_ok();
     let mut w = World::new(seed);
     let stop = std::env::var("TICKS").ok().and_then(|t| t.parse().ok()).unwrap_or(u32::MAX);
+    let mut book: Vec<String> = w.chapters().iter().map(|c| format!("{} {}: {}", c.season.name(), c.year, c.text)).collect();
     while (w.year as u32) <= years && !w.is_over() && w.tick < stop {
-        play(&mut w);
+        play(&mut w, seed % 3);
         let last = w.messages().back().cloned();
         let year = w.year;
+        let newest = w.chapters().back().cloned();
         w.step();
+        // The fortress only keeps the last sixty.
+        let new: Vec<_> = w.chapters().iter().rev().take_while(|c| Some(*c) != newest.as_ref()).map(|c| format!("{} {}: {}", c.season.name(), c.year, c.text)).collect();
+        book.extend(new.into_iter().rev());
         if set("NEWS") && w.messages().back() != last.as_ref() {
             println!("  {:>5} {}", w.tick, w.messages().back().unwrap());
         }
@@ -105,8 +117,8 @@ fn main() {
             println!("  year {year}: {} people, level {}, {:?}", w.dwarves.len(), w.deepest(), Good::ALL.map(|g| w.all_of(g)));
         }
     }
-    for c in w.chapters() {
-        println!("{} {}: {}", c.season.name(), c.year, c.text);
+    for line in &book {
+        println!("{line}");
     }
     for (i, d) in w.dwarves.iter().enumerate() {
         println!("\n{} ({}): {}. {} {}", d.name(), d.mood(), w.doing(i), w.because(i), d.story());

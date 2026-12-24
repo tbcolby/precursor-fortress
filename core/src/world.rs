@@ -1252,6 +1252,10 @@ impl World {
             if self.dwarves[k].health == 0 {
                 let d = self.dwarves.remove(k);
                 self.add_message(&format!("{} {}.", d.name(), d.harm.died()));
+                if matches!(d.harm, Harm::Gleaners | Harm::Slagback) {
+                    self.tell_beginning();
+                    self.tell_why_they_stayed(d.name);
+                }
                 self.write_down(format!("{} {}. {}", d.name(), d.harm.died(), d.story()).trim_end().to_string());
                 // Nobody asks about somebody who is gone.
                 self.tale = self.tale.filter(|p| p.who != d.name && p.other != d.name);
@@ -1318,6 +1322,10 @@ impl World {
                 self.write_down(DEEDS[id].to_string());
             }
             self.goals |= 1 << id;
+            // What was done long ago is no news: it counts, and the book says nothing.
+            while self.goal_reached() {
+                self.goals |= 1 << self.next_goal().unwrap_or(0);
+            }
             for d in &mut self.dwarves {
                 d.happiness = d.happiness.saturating_add(10).min(STAT_MAX);
             }

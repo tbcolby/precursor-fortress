@@ -3,6 +3,7 @@
 
 use fortress_core::mind::PETS;
 use fortress_core::tale::{Tale, QUIRKS};
+use fortress_core::trouble::{Aim, Kin};
 use fortress_core::winter::GATE;
 use fortress_core::world::Legend;
 use fortress_core::art;
@@ -24,6 +25,8 @@ use precursor_appkit::store::Store;
 mod plan;
 #[path = "app/trade.rs"]
 mod trade;
+#[path = "app/gate.rs"]
+mod gate;
 
 const STATE_KEY: &str = "fortress";
 /// The fortresses that fell or were abandoned.
@@ -32,7 +35,7 @@ const MAX_LEGENDS: usize = 20;
 /// Also save every this many ticks while playing: at most ten minutes are ever lost.
 const AUTOSAVE_TICKS: u32 = 600;
 
-const BUILD_OPTIONS: [Tile; 12] = [
+const BUILD_OPTIONS: [Tile; 14] = [
     Tile::Bed,
     Tile::Table,
     Tile::Chair,
@@ -45,6 +48,8 @@ const BUILD_OPTIONS: [Tile; 12] = [
     Tile::Anvil,
     Tile::Bench,
     Tile::Hearth,
+    Tile::Gate,
+    Tile::Trap,
 ];
 
 /// What F steps through: the name, milliseconds between two beats, turns of the world in a beat.
@@ -57,14 +62,15 @@ const MOVE_MS: u64 = 260;
 /// How long a line about your last key stays before the news comes back.
 const STATUS_MS: usize = 5000;
 
-const JOB_KEYS: &str = "1 rest 2 mine 3 farm 4 wood 5 make 6 carry 7 any";
+const JOB_KEYS: &str = "1 rest 2 mine 3 farm 4 wood 5 make 6 carry 7 any 8 guard";
 
 /// The third page of the help.
-const ADVICE: [(&str, &str); 5] = [
+const ADVICE: [(&str, &str); 6] = [
     ("Work", "You say what is to be dug and built. People see to the rest by themselves. With a job of their own (D) they do that first. O says what comes first for everybody else."),
     ("Things", "What is dug lies there until somebody carries it to a store. Only what is in the stores can be used. Food that lies about goes bad."),
-    ("Winter", "Nothing grows, everybody eats half as much again, and each hearth burns a log a day. From the first day of autumn the map says what you have and what it will take. Without a fire people freeze. From level 3 down it is never cold."),
+    ("Winter", "Nothing grows, everybody eats half as much again, and each hearth burns a log a day. In autumn the map says what it will take. Without a fire people freeze. From level 3 down it is never cold."),
     ("The trader", "Comes on the eighth day of every autumn and stays for twelve. Trinkets and picks are worth the most."),
+    ("Trouble", "From the second year on, hungry people come to the gate, and slagbacks come up out of open caves and eat metal. Strong doors and traps slow them down, guards (D, then 8) fight, with a spear if there is one."),
     ("People", "Spare beds bring newcomers. D and Enter show who somebody is, and what is on their mind."),
 ];
 
@@ -93,6 +99,7 @@ enum Page {
     Orders,
     Stores,
     Trade,
+    Gate,
 }
 
 pub struct App {
@@ -288,7 +295,7 @@ impl App {
 
     pub fn on_tick(&mut self) {
         // Reading the help or an unstarted game costs no time.
-        if self.paused || self.world.is_over() || matches!(self.page, Page::Help | Page::Tale | Page::Trade) {
+        if self.paused || self.world.is_over() || matches!(self.page, Page::Help | Page::Tale | Page::Trade | Page::Gate) {
             return;
         }
         self.status_ms = self.status_ms.saturating_add(self.interval_ms());
@@ -297,7 +304,16 @@ impl App {
         }
         for _ in 0..SPEEDS[self.speed].2 {
             let gate = self.world.trader.is_some();
+            let (asked, alarm) = (self.world.at_the_gate().is_some(), self.world.alarm());
             self.world.step();
+            if !alarm && self.world.alarm() {
+                self.sound_alarm();
+                break;
+            }
+            if !asked && self.world.at_the_gate().is_some() && self.page == Page::Map {
+                self.open_gate();
+                break;
+            }
             if !gate && self.world.trader.is_some() && self.page == Page::Map {
                 // Nobody should miss that.
                 self.open_trade();
@@ -326,6 +342,31 @@ impl App {
             }
         }
         self.draw();
+    }
+
+    fn open_gate(&mut self) {
+        self.row = 0;
+        self.short = false;
+        self.said.clear();
+        self.page = Page::Gate;
+    }
+
+    /// Nobody should miss a fight: time runs at its own pace again, and the map shows where.
+    fn sound_alarm(&mut self) {
+        self.speed = 0;
+        if self.page == Page::Map && self.corner.is_none() {
+            self.look_at_trouble();
+        }
+    }
+
+    /// From one of them to the next.
+    fn look_at_trouble(&mut self) {
+        let foes = &self.world.foes;
+        let next = foes.iter().position(|f| f.at as usize == self.here()).map_or(0, |k| (k + 1) % foes.len());
+        if let Some(f) = foes.get(next) {
+            (self.cx, self.cy, self.cz) = fortress_core::xyz(f.at as usize);
+            self.corner = None;
+        }
     }
 
     pub fn on_foreground(&mut self) {
@@ -363,6 +404,7 @@ impl App {
             Page::Orders => self.key_orders(key),
             Page::Stores => self.key_stores(key),
             Page::Trade => self.key_trade(key),
+            Page::Gate => self.key_gate(key),
             Page::Help => {
                 match key {
                     Key::Right | Key::Down => self.help_page = (self.help_page + 1).min(2),
@@ -441,6 +483,7 @@ impl App {
                     self.page = Page::Build;
                 }
                 'd' => self.page = Page::Dwarves,
+                't' if self.world.at_the_gate().is_some() => self.open_gate(),
                 't' => {
                     if self.world.tale().is_some() {
                         self.choice = 0;
@@ -521,6 +564,13 @@ impl App {
 
     /// From one dwarf to the next, wherever they are.
     fn go_to_dwarf(&mut self) {
+        if self.world.alarm() {
+            // First where the trouble is.
+            if !self.too_soon() {
+                self.look_at_trouble();
+            }
+            return;
+        }
         let w = &self.world;
         let n = w.dwarves.len();
         let i = w.who(self.here()).map_or(self.dwarf, |i| i + 1) % n.max(1);
@@ -588,7 +638,7 @@ impl App {
             Key::Up => self.dwarf = self.dwarf.saturating_sub(1),
             Key::Down => self.dwarf = (self.dwarf + 1).min(n.saturating_sub(1)),
             Key::Enter if n > 0 => self.page = Page::Detail,
-            Key::Char(c @ '1'..='7') => self.give_job(c),
+            Key::Char(c @ '1'..='8') => self.give_job(c),
             Key::Char('c' | 'C') => self.show_dwarf(),
             _ => {}
         }
@@ -607,7 +657,7 @@ impl App {
             k if k.is_back() => self.page = Page::Dwarves,
             Key::Up => self.dwarf = self.dwarf.saturating_sub(1),
             Key::Down => self.dwarf = (self.dwarf + 1).min(self.world.dwarves.len().saturating_sub(1)),
-            Key::Char(c @ '1'..='7') => self.give_job(c),
+            Key::Char(c @ '1'..='8') => self.give_job(c),
             Key::Char('c' | 'C') => self.show_dwarf(),
             _ => {}
         }
@@ -730,6 +780,7 @@ impl App {
                 Page::Orders => self.draw_orders(),
                 Page::Stores => self.draw_stores(),
                 Page::Trade => self.draw_trade(),
+                Page::Gate => self.draw_gate(),
             }
         }
         self.screen.flush();
@@ -763,7 +814,7 @@ impl App {
         let mut y = ground + 10;
         y = s.para(y, bottom, GlyphStyle::Regular, &format!("The last dwarf is gone. {lasted}")) + 4;
         // The last thing worth telling, other than the end itself.
-        let told = w.chapters().iter().rev().map(|c| c.text.as_str()).find(|t| !t.contains("starved") && !t.contains("froze to death") && !t.contains("stands empty"));
+        let told = w.chapters().iter().rev().map(|c| c.text.as_str()).find(|t| !t.contains("starved") && !t.contains("froze to death") && !t.contains("died fighting") && !t.contains("was killed by") && !t.contains("stands empty"));
         if let Some(t) = told {
             y = s.para(y, bottom, GlyphStyle::Regular, &format!("People still tell of it: {t}")) + 4;
         }
@@ -982,6 +1033,18 @@ impl App {
         if let Some(d) = w.who(i) {
             return format!("{}, {}: {} · D dwarves", d_name(w, d), w.dwarves[d].mood(), lower(&w.doing(d)));
         }
+        if let Some(f) = w.foe_at(i) {
+            let who = match (f.kin, f.chief) {
+                (Kin::Gleaner, true) => format!("{}, who leads the gleaners", w.chief()),
+                (Kin::Gleaner, false) => "One of the gleaners".into(),
+                _ => "A slagback. It eats metal and bites whoever is close".into(),
+            };
+            return match f.aim {
+                Aim::Wait => format!("{who} · T talk"),
+                Aim::In => format!("{who}, coming in"),
+                Aim::Out => format!("{who}, leaving"),
+            };
+        }
         if let Some(c) = w.creature_at(i).filter(|_| w.is_known(i)) {
             return match c.pet.checked_sub(1) {
                 Some(p) => format!("{}, a {}. {}", PETS[p as usize % PETS.len()], c.kind.name(), c.kind.about()),
@@ -1069,13 +1132,18 @@ impl App {
             }
         }
         y += 2 * small + 1;
-        let mut skills =
-            format!("Skill of 20: mining {}, farming {}, wood {}, making {}.", d.skill_mining, d.skill_farming, d.skill_cutting, d.skill_making);
+        let mut skills = format!(
+            "Skill of 20: mining {}, farming {}, wood {}, making {}, fighting {}.",
+            d.skill_mining, d.skill_farming, d.skill_cutting, d.skill_making, d.skill_fighting
+        );
         if let Some(maker) = w.pick_from(self.dwarf) {
             skills.push_str(&format!(" Digs with a good pick{maker}."));
         }
         if let Some(maker) = w.coat_from(self.dwarf) {
             skills.push_str(&format!(" Wears a coat{maker}."));
+        }
+        if let Some(maker) = w.spear_from(self.dwarf) {
+            skills.push_str(&format!(" Has a spear{maker}."));
         }
         y = s.para(y, bottom, GlyphStyle::Small, &skills) + 3;
         let m = &d.mind;
@@ -1125,8 +1193,10 @@ impl App {
             Some(Tile::Barrel) => "Things are put down beside it, as in a store.",
             Some(Tile::Still) => "Food is brewed into drinks here.",
             Some(Tile::Furnace) => "Ore is smelted into metal here. You find ore in the rock.",
-            Some(Tile::Anvil) => "Good picks are made here. A miner with one digs faster.",
+            Some(Tile::Anvil) => "Picks and spears are made here. A miner with a good pick digs faster.",
             Some(Tile::Bench) => "Trinkets and coats are made here.",
+            Some(Tile::Gate) => "Goes on bare floor or in place of a door. Your people have the key. Others have to break it.",
+            Some(Tile::Trap) => "Closes on whoever comes in, once. Somebody sets it again. Your people know where it is.",
             Some(Tile::Hearth) => "Keeps everybody within eight steps warm in winter. It burns a log a day.",
             _ => "Leaves bare floor. You get nothing back.",
         };
@@ -1162,14 +1232,14 @@ impl App {
             self.sprite(sprite, x, y, 1);
             s.text_in(Point::new(x + 24, y + 1), Point::new(x + half - 10, y + 17), GlyphStyle::Regular, name);
             if k % 2 == 1 {
-                y += 22;
+                y += 19;
             }
         }
         y = s.para(
             y + 6,
             bottom,
             GlyphStyle::Regular,
-            "Brick is wall. Black with light on it is water: dig beside it and it comes in. The deeper, the darker the rock, and the longer it takes.",
+            "Brick is wall. Black with light on it is water: dig beside it and it comes in. Deeper rock is darker and takes longer.",
         );
         y = s.para(
             y + 4,
@@ -1227,7 +1297,7 @@ impl App {
             ("R", "mark a block: go to the other corner"),
             ("G", "cut stairs down from here"),
             ("D", "dwarves: see them, give them jobs"),
-            ("C", "find the next dwarf on the map"),
+            ("C", "the next dwarf on the map, or trouble"),
             ("B", "build, or take something down"),
             ("O", "orders: what comes first, what to have"),
             ("I", "the stores, and what can be made"),

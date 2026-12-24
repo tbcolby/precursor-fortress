@@ -507,6 +507,10 @@ impl World {
             return self.tell_mended(a, b, why, n);
         }
         let mut now = (was as i32 + by).clamp(-100, 100) as i8;
+        // Two who have made up don't fall out again over a little noise.
+        if self.bonds[at].mended && why == Why::Noise {
+            now = now.max(GRUDGE + 10).min(was.max(GRUDGE + 10));
+        }
         if was < FRIENDS && now >= FRIENDS && [a, b].iter().any(|x| self.close_to(*x, true).count() >= CLOSE) {
             now = FRIENDS - 1;
         }

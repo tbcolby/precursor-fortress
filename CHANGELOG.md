@@ -1,5 +1,17 @@
 # Changes
 
+## 0.7.0: Trouble
+
+- **Hungry people come to the gate** from the second year on: the gleaners, with somebody who leads them. Give them what they ask for, half of it, or nothing. They remember it. Whoever was fed may bring something back or ask to stay; whoever was sent away may come in and take it.
+- **Something comes from below.** Once a cave is open, slagbacks smell the metal in your stores. They come up the stairs, eat it, and bite whoever stands close.
+- **Strong doors** (3 metal) hold them up: your people have the key, others have to break it. **Traps** (2 metal) close once, and somebody sets them again.
+- **People learn to fight.** Press `d`, then `8`: a guard practices at the door, takes a spear from the stores (an anvil makes them) and goes where the trouble is. The others run. Whoever is badly hurt runs too, unless a friend is still in the fight.
+- **People can die of it**, and the story says how it came to that: who fought, what was taken, who would not leave whom. It is counted during the fight, never made up.
+- Standing side by side makes friends, and ends old quarrels. Two who have made up no longer fall out over a little noise.
+- When somebody comes in, time slows to its own pace and the map shows where. `c` goes from one of them to the next.
+- Goals you had already met when their turn came are ticked off quietly. The chronicle used to tell of them as if they had just happened.
+- Two more goals, one more kind of work (setting traps), and less memory while it draws.
+
 ## 0.6.0: Winter
 
 - **Winter is cold now.** People get cold, slowly indoors and fast in the snow, and go to the fire before it hurts. A hearth (`b`, 6 stone) keeps everybody near it warm and burns a log a day; without one people fall ill, and with nothing to eat as well they die. From level 3 down it is never cold.

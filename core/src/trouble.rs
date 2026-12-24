@@ -124,6 +124,9 @@ pub struct Fray {
     /// Which level it came from.
     #[serde(default)]
     pub from: u8,
+    /// How it began is in the chronicle already.
+    #[serde(default)]
+    pub told: bool,
 }
 
 /// Leaders of the gleaners, one after another.
@@ -136,7 +139,7 @@ const BELLY: u8 = 8;
 /// What a trap does.
 const SNAP: u8 = 45;
 /// Below this most people run from a fight.
-pub const ENOUGH: u8 = 35;
+pub const ENOUGH: u8 = 20;
 /// After so many turns they have had enough of it, and after so many more they are gone.
 const PATIENCE: u16 = 500;
 const GONE: u16 = 800;
@@ -591,6 +594,7 @@ impl World {
                     let who = self.chief();
                     self.band.lost = self.band.lost.wrapping_add(1);
                     self.add_message(&format!("{who}, who led the gleaners, is dead."));
+                    self.tell_beginning();
                     self.write_down(format!("{who}, who led the gleaners, died here. {} leads them now.", self.chief()));
                 } else {
                     self.add_message("One of the gleaners is dead.");
@@ -840,19 +844,32 @@ impl World {
 
     // ---- afterwards ----
 
+    /// Before anybody's death is written down, how it came to that.
+    pub(crate) fn tell_beginning(&mut self) {
+        if let Some(f) = self.fray.as_mut().filter(|f| !f.told) {
+            f.told = true;
+            let line = format!("{}{}", f.beginning(), f.fought());
+            self.write_down(line);
+        }
+    }
+
+    /// Somebody died because they would not leave a friend: that comes before the death.
+    pub(crate) fn tell_why_they_stayed(&mut self, name: u8) {
+        let Some(f) = &mut self.fray else { return };
+        let Some(k) = f.stayed.iter().position(|s| s.0 == name) else { return };
+        let friend = f.stayed.remove(k).1;
+        f.stayed.retain(|s| s.0 != name);
+        self.write_down(format!("{} was badly hurt and would not leave {}, who was still fighting.", name_of(name), name_of(friend)));
+    }
+
     fn tell_of_it(&mut self) {
         let Some(f) = self.fray.take() else { return };
         let mut names: Vec<(u8, u8)> = f.blows.clone();
         names.sort_by_key(|b| std::cmp::Reverse(b.1));
         let alive: Vec<u8> = names.iter().map(|b| b.0).filter(|n| self.dwarves.iter().any(|d| d.name == *n)).collect();
-        let who: Vec<&str> = names.iter().map(|b| name_of(b.0)).take(4).collect();
         let many = f.came > 1;
-        let (they, them) = if f.kin == Kin::Gleaner || many { ("They", "them") } else { ("It", "it") };
-        let mut line = match f.kin {
-            Kin::Gleaner => format!("{} of the gleaners came in for food.", capital(&count(f.came as u32))),
-            Kin::Slagback if many => format!("{} slagbacks came up from level {}, after metal.", capital(&count(f.came as u32)), f.from),
-            Kin::Slagback => format!("A slagback came up from level {}, after metal.", f.from),
-        };
+        let (they, them) = f.they();
+        let mut line = if f.told { format!("The fight with {} was over.", if f.kin == Kin::Slagback && many { "the slagbacks" } else { f.kin.them() }) } else { f.beginning() };
         if f.broke > 0 {
             line.push_str(&format!(" {they} broke a strong door."));
         }
@@ -863,8 +880,8 @@ impl World {
                 n => format!(" Traps closed {} times.", count(n as u32)),
             });
         }
-        if !who.is_empty() {
-            line.push_str(&format!(" {} fought {them}.", all(&who)));
+        if !f.told {
+            line.push_str(&f.fought());
         }
         let what = if f.kin == Kin::Gleaner { "food" } else { "metal and ore" };
         line.push_str(&match (f.took, f.kin) {
@@ -885,12 +902,10 @@ impl World {
         self.write_down(line);
         for (a, b) in f.stayed {
             let lives = |n: u8| self.dwarves.iter().any(|d| d.name == n);
-            let end = match (lives(a), lives(b)) {
-                (true, true) => "Both of them are alive.".to_string(),
-                (false, true) => format!("{} is alive.", name_of(b)),
-                (true, false) => format!("{} did not live.", name_of(b)),
-                (false, false) => "Neither of them lived.".to_string(),
-            };
+            if !lives(a) {
+                continue;
+            }
+            let end = if lives(b) { "Both of them are alive.".to_string() } else { format!("{} did not live.", name_of(b)) };
             self.write_down(format!("{} was badly hurt and would not leave {}, who was still fighting. {end}", name_of(a), name_of(b)));
         }
         self.add_message(match (f.kin, f.took) {
@@ -940,7 +955,25 @@ impl World {
 }
 
 impl Fray {
-    fn new(kin: Kin, came: u8) -> Fray { Fray { kin, came, took: 0, turns: 0, blows: Vec::new(), caught: 0, broke: 0, ran: 0, died: 0, stayed: Vec::new(), from: 0 } }
+    fn they(&self) -> (&'static str, &'static str) { if self.kin == Kin::Gleaner || self.came > 1 { ("They", "them") } else { ("It", "it") } }
+
+    fn beginning(&self) -> String {
+        match self.kin {
+            Kin::Gleaner => format!("{} of the gleaners came in for food.", capital(&count(self.came as u32))),
+            Kin::Slagback if self.came > 1 => format!("{} slagbacks came up from level {}, after metal.", capital(&count(self.came as u32)), self.from),
+            Kin::Slagback => format!("A slagback came up from level {}, after metal.", self.from),
+        }
+    }
+
+    /// Who struck a blow so far, the busiest first.
+    fn fought(&self) -> String {
+        let mut names = self.blows.clone();
+        names.sort_by_key(|b| std::cmp::Reverse(b.1));
+        let who: Vec<&str> = names.iter().map(|b| name_of(b.0)).take(4).collect();
+        if who.is_empty() { String::new() } else { format!(" {} fought {}.", all(&who), self.they().1) }
+    }
+
+    fn new(kin: Kin, came: u8) -> Fray { Fray { kin, came, took: 0, turns: 0, blows: Vec::new(), caught: 0, broke: 0, ran: 0, died: 0, stayed: Vec::new(), from: 0, told: false } }
 }
 
 /// In a memory: `standing up to the gleaners`
