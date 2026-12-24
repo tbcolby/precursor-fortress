@@ -692,6 +692,7 @@ impl World {
         self.counts[self.map[i] as usize] = self.counts[self.map[i] as usize].saturating_sub(1);
         self.counts[t as usize] += 1;
         self.map[i] = t;
+        self.finder.changes = self.finder.changes.wrapping_add(1);
     }
 
     fn count(&mut self) {
@@ -1385,12 +1386,25 @@ impl World {
         if free.is_empty() {
             return false;
         }
+        // Nothing has changed since this one last looked in vain: it would be in vain again. Only
+        // saves the work, so it is not in the save.
+        let state = taken.iter().fold(self.finder.changes, |h, p| (h ^ *p as u32).wrapping_mul(0x0100_0193));
+        let vain = (self.dwarves[i].name, state);
+        if self.searches > 0 && self.finder.vain.contains(&vain) {
+            self.searches -= 1;
+            return false;
+        }
+        let fair = self.searches > 0;
         for p in &free {
             World::around(*p as usize).for_each(|c| self.flags[c] |= TARGET);
         }
         let ok = self.set_out(i, |w, c| w.flags[c] & TARGET != 0);
         for p in &free {
             World::around(*p as usize).for_each(|c| self.flags[c] &= !TARGET);
+        }
+        if !ok && fair {
+            self.finder.vain.retain(|v| v.0 != vain.0);
+            self.finder.vain.push(vain);
         }
         if ok {
             let end = self.end_of_route(i);
@@ -1420,6 +1434,7 @@ impl World {
     }
 
     fn forget_order(&mut self, p: usize) {
+        self.finder.changes = self.finder.changes.wrapping_add(1);
         self.flags[p] &= !(DIG | STAIRS);
         self.orders.retain(|o| *o as usize != p);
     }
@@ -1727,6 +1742,7 @@ impl World {
     }
 
     fn add_order(&mut self, i: usize, what: u8) {
+        self.finder.changes = self.finder.changes.wrapping_add(1);
         self.flags[i] |= what;
         if let Err(k) = self.orders.binary_search(&(i as u16)) {
             self.orders.insert(k, i as u16);
